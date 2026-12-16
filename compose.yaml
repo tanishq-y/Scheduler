@@ -1,0 +1,50 @@
+services:
+  app:
+    build: .
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      KANBAN_DB_URL: jdbc:postgresql://db:5432/kanban
+      KANBAN_DB_USER: ${KANBAN_DB_USER:?Copy .env.example to .env first}
+      KANBAN_DB_PASSWORD: ${KANBAN_DB_PASSWORD:?Copy .env.example to .env first}
+    ports:
+      - '127.0.0.1:8080:8080'
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: kanban
+      POSTGRES_USER: ${KANBAN_DB_USER:?Copy .env.example to .env first}
+      POSTGRES_PASSWORD: ${KANBAN_DB_PASSWORD:?Copy .env.example to .env first}
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  storage:
+    image: rustfs/rustfs:1.0.0
+    command: ['/data']
+    environment:
+      RUSTFS_ACCESS_KEY: ${KANBAN_STORAGE_ACCESS_KEY:?Copy .env.example to .env first}
+      RUSTFS_SECRET_KEY: ${KANBAN_STORAGE_SECRET_KEY:?Copy .env.example to .env first}
+      RUSTFS_ADDRESS: ':9000'
+      RUSTFS_CONSOLE_ENABLE: 'false'
+    ports:
+      - '127.0.0.1:8333:9000'
+    volumes:
+      - object-data:/data
+
+  mail:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
+
+volumes:
+  postgres-data:
+  object-data:
