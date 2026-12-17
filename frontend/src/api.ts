@@ -20,10 +20,11 @@ export function get<T>(path: string) {
   return request<T>(path);
 }
 
-export async function send<T = void>(path: string, body?: object, method = 'POST') {
+export async function send<T = void>(path: string, body?: object, method = 'POST', extraHeaders?: HeadersInit) {
   const csrf = await get<{ headerName: string; token: string }>('/csrf');
-  const headers = new Headers({ [csrf.headerName]: csrf.token });
-  const formData = body instanceof URLSearchParams;
+  const headers = new Headers(extraHeaders);
+  headers.set(csrf.headerName, csrf.token);
+  const formData = body instanceof URLSearchParams || body instanceof FormData;
   if (body && !formData) headers.set('Content-Type', 'application/json');
   return request<T>(path, { method, headers, body: formData ? body : body && JSON.stringify(body) });
 }

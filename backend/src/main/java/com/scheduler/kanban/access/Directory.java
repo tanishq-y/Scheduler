@@ -10,6 +10,7 @@ import java.util.UUID;
 import com.scheduler.kanban.access.AccessPolicy.BoardRole;
 import com.scheduler.kanban.access.AccessPolicy.MembershipStatus;
 import com.scheduler.kanban.access.AccessPolicy.WorkspaceRole;
+import com.scheduler.kanban.board.BoardActivity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -21,10 +22,12 @@ class Directory {
 
     private final JdbcClient jdbc;
     private final AccessPolicy policy;
+    private final BoardActivity activity;
 
-    Directory(JdbcClient jdbc, AccessPolicy policy) {
+    Directory(JdbcClient jdbc, AccessPolicy policy, BoardActivity activity) {
         this.jdbc = jdbc;
         this.policy = policy;
+        this.activity = activity;
     }
 
     List<WorkspaceView> workspaces(UUID actor) {
@@ -41,13 +44,14 @@ class Directory {
         WorkspaceRole role = policy.workspace(actor, workspace);
         return jdbc.sql("""
                 SELECT b.id, b.title, b.workspace_id, bm.user_id IS NOT NULL AS can_read,
+                    COALESCE(bm.role IN ('ADMIN', 'MEMBER') AND :mayWrite, false) AS can_write,
                     COALESCE(bm.role = 'ADMIN' AND :mayWrite, false) AS can_manage_members
                 FROM boards b
                 LEFT JOIN board_memberships bm ON bm.board_id = b.id
                     AND bm.user_id = :actor AND bm.status = 'ACTIVE'
                 WHERE b.workspace_id = :workspace AND b.archived_at IS NULL
                     AND (:canSeeMetadata OR bm.user_id IS NOT NULL)
-                ORDER BY b.title, b.id
+                ORDER BY b.position, b.id
                 """).param("actor", actor).param("workspace", workspace)
                 .param("mayWrite", role != WorkspaceRole.VIEWER).param("canSeeMetadata", role.managesWorkspace())
                 .query(BoardView.class).list();
@@ -57,7 +61,7 @@ class Directory {
         AccessPolicy.BoardAccess access = policy.board(actor, board);
         return jdbc.sql("SELECT title FROM boards WHERE id = :board").param("board", board)
                 .query(String.class).optional()
-                .map(title -> new BoardView(board, title, access.workspaceId(), true, access.managesBoard()))
+                .map(title -> new BoardView(board, title, access.workspaceId(), true, access.writesBoard(), access.managesBoard()))
                 .orElseThrow(() -> missing());
     }
 
@@ -66,10 +70,16 @@ class Directory {
         policy.lockWorkspace(workspace);
         policy.workspaceAdmin(actor, workspace);
         UUID board = UUID.randomUUID();
-        jdbc.sql("INSERT INTO boards (id, workspace_id, title) VALUES (:board, :workspace, :title)")
+        jdbc.sql("""
+                INSERT INTO boards (id, workspace_id, title, position)
+                SELECT :board, :workspace, :title, COALESCE(MAX(position) + 1, 0)
+                FROM boards WHERE workspace_id = :workspace AND archived_at IS NULL
+                """)
                 .param("board", board).param("workspace", workspace).param("title", title).update();
+        jdbc.sql("SELECT add_default_board_columns(:board)").param("board", board).query().singleRow();
         addBoardGrant(workspace, board, actor, BoardRole.ADMIN);
-        return new BoardView(board, title, workspace, true, true);
+        activity.record(actor, board, null, "BOARD_CREATED", "Created the board");
+        return new BoardView(board, title, workspace, true, true, true);
     }
 
     List<WorkspaceMember> workspaceMembers(UUID actor, UUID workspace) {
@@ -206,7 +216,7 @@ class Directory {
     }
 
     record WorkspaceView(UUID id, String name, String timeZone, WorkspaceRole role) {}
-    record BoardView(UUID id, String title, UUID workspaceId, boolean canRead, boolean canManageMembers) {}
+    record BoardView(UUID id, String title, UUID workspaceId, boolean canRead, boolean canWrite, boolean canManageMembers) {}
     record WorkspaceMember(UUID userId, String email, WorkspaceRole role, MembershipStatus status) {}
     record BoardMember(UUID userId, String email, BoardRole role, MembershipStatus status,
             boolean workspaceActive, WorkspaceRole workspaceRole) {}

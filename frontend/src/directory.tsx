@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react';
-import { errorMessage, get, send } from './api';
+import { useState } from 'react';
+import { send } from './api';
 import { ActionForm, field } from './forms';
+import { HandoffRecovery, HandoffRouteAdmin } from './handoff-admin';
+import { HandoffDrafts } from './handoff-drafts';
+import { HandoffInbox } from './handoff-inbox';
+import { Kanban } from './kanban';
+import { useData } from './use-data';
 
 type WorkspaceRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
 type BoardRole = Exclude<WorkspaceRole, 'OWNER'>;
 type Workspace = { id: string; name: string; timeZone: string; role: WorkspaceRole };
 type Board = {
-  id: string; title: string; workspaceId: string; canRead: boolean; canManageMembers: boolean;
+  id: string; title: string; workspaceId: string; canRead: boolean; canWrite: boolean; canManageMembers: boolean;
 };
 type Member = { userId: string; email: string; role: WorkspaceRole; status: 'ACTIVE' | 'SUSPENDED' };
 type BoardMember = Member & { workspaceRole: WorkspaceRole; workspaceActive: boolean };
@@ -15,20 +20,6 @@ const boardRoles: BoardRole[] = ['MEMBER', 'VIEWER', 'ADMIN'];
 
 function display(value: string) {
   return value[0] + value.slice(1).toLowerCase();
-}
-
-function useData<T>(path: string, version: number) {
-  const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
-  useEffect(() => {
-    let cancelled = false;
-    get<T>(path).then((data) => {
-      if (!cancelled) setResult({ path, data });
-    }).catch((error: unknown) => {
-      if (!cancelled) setResult({ path, error: errorMessage(error) });
-    });
-    return () => { cancelled = true; };
-  }, [path, version]);
-  return result?.path === path ? result : undefined;
 }
 
 export function Directory() {
@@ -59,11 +50,14 @@ export function Directory() {
 function WorkspacePanel({ workspace, refresh }: { workspace: Workspace; refresh: () => void }) {
   const [version, setVersion] = useState(0);
   const [openBoard, setOpenBoard] = useState('');
+  const [openHandoff, setOpenHandoff] = useState('');
+  const [handoffRevision, setHandoffRevision] = useState(0);
   const path = '/workspaces/' + workspace.id;
   const boards = useData<Board[]>(path + '/boards', version);
   const board = boards?.data?.find((entry) => entry.id === openBoard && entry.canRead);
   const admin = workspace.role === 'OWNER' || workspace.role === 'ADMIN';
   const refreshBoards = () => setVersion((value) => value + 1);
+  const refreshHandoffs = () => setHandoffRevision((value) => value + 1);
 
   return <>
     <h1>{workspace.name}</h1>
@@ -84,7 +78,12 @@ function WorkspacePanel({ workspace, refresh }: { workspace: Workspace; refresh:
         setOpenBoard(created.id);
       }}><label>Board name<input name="title" maxLength={120} required /></label></ActionForm>}
     </section>
-    {board && <BoardPanel key={board.id} boardId={board.id} onChange={refreshBoards} />}
+    <HandoffInbox workspaceId={workspace.id} selection={openHandoff} select={setOpenHandoff}
+      version={handoffRevision} refresh={refreshHandoffs} />
+    {admin && <HandoffRouteAdmin workspaceId={workspace.id} boards={boards?.data ?? []} />}
+    {board && <BoardPanel key={board.id} boardId={board.id} boards={boards?.data ?? []} onChange={refreshBoards}
+      handoffRevision={handoffRevision}
+      onHandoffsChange={refreshHandoffs} onPublished={(id) => { setOpenHandoff(id); refreshHandoffs(); }} />}
     {admin && <WorkspaceMembers workspace={workspace} boards={boards?.data ?? []} onChange={() => {
       refreshBoards();
       refresh();
@@ -92,15 +91,24 @@ function WorkspacePanel({ workspace, refresh }: { workspace: Workspace; refresh:
   </>;
 }
 
-function BoardPanel({ boardId, onChange }: { boardId: string; onChange: () => void }) {
+function BoardPanel({ boardId, boards, onChange, handoffRevision, onHandoffsChange, onPublished }: {
+  boardId: string; boards: Board[]; onChange: () => void; handoffRevision: number;
+  onHandoffsChange: () => void; onPublished: (id: string) => void;
+}) {
   const board = useData<Board>('/boards/' + boardId, 0);
   if (board?.error) return <p className="error" role="alert">{board.error}</p>;
   if (!board?.data) return <p role="status">Opening board…</p>;
 
-  return <section className="panel">
-    <h2>{board.data.title}</h2>
-    {board.data.canManageMembers && <BoardMembers board={board.data} onChange={onChange} />}
-  </section>;
+  return <>
+    {board.data.canWrite && <HandoffDrafts boardId={boardId} onPublished={onPublished} />}
+    {board.data.canManageMembers && <HandoffRecovery boardId={boardId} onChange={onHandoffsChange} />}
+    <Kanban boardId={boardId} boards={boards} onDirectoryChange={onChange} openHandoff={onPublished}
+      handoffRevision={handoffRevision} />
+    {board.data.canManageMembers && <details className="panel">
+      <summary>Manage board members</summary>
+      <BoardMembers board={board.data} onChange={onChange} />
+    </details>}
+  </>;
 }
 
 function BoardMembers({ board, onChange }: { board: Board; onChange: () => void }) {

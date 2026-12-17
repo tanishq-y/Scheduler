@@ -68,8 +68,13 @@ class DemoWorkspace implements ApplicationRunner {
 
     private void board(UUID workspace, String title, UUID admin) {
         UUID board = id(title);
-        jdbc.sql("INSERT INTO boards (id, workspace_id, title) VALUES (:board, :workspace, :title)")
+        jdbc.sql("""
+                INSERT INTO boards (id, workspace_id, title, position)
+                SELECT :board, :workspace, :title, COALESCE(MAX(position) + 1, 0)
+                FROM boards WHERE workspace_id = :workspace AND archived_at IS NULL
+                """)
                 .param("board", board).param("workspace", workspace).param("title", title).update();
+        jdbc.sql("SELECT add_default_board_columns(:board)").param("board", board).query().singleRow();
         jdbc.sql("""
                 INSERT INTO board_memberships (workspace_id, board_id, user_id, role)
                 VALUES (:workspace, :board, :admin, 'ADMIN')

@@ -11,6 +11,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import tools.jackson.databind.ObjectMapper;
 
 @RestControllerAdvice
@@ -24,6 +26,16 @@ public class ApiErrors {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ResponseEntity<ApiProblem.Body> validation() {
         return problem(ApiProblem.invalid("INVALID_INPUT", "Check the fields in your request."));
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<ApiProblem.Body> oversizedFile() {
+        return problem(new ApiProblem(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE", "Choose a file of at most 10 MiB."));
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    ResponseEntity<ApiProblem.Body> incompleteUpload() {
+        return problem(new ApiProblem(HttpStatus.BAD_REQUEST, "UPLOAD_INCOMPLETE", "Retry the file upload."));
     }
 
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})

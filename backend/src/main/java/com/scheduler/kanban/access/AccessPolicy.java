@@ -60,12 +60,25 @@ public class AccessPolicy {
         return access;
     }
 
-    UUID boardWorkspace(UUID board) {
+    public BoardAccess boardWriter(UUID actor, UUID board) {
+        BoardAccess access = board(actor, board);
+        if (!access.writesBoard()) {
+            throw forbidden();
+        }
+        return access;
+    }
+
+    public UUID boardWorkspace(UUID board) {
         return jdbc.sql("SELECT workspace_id FROM boards WHERE id = :board AND archived_at IS NULL")
                 .param("board", board).query(UUID.class).optional().orElseThrow(() -> missing());
     }
 
-    void lockWorkspace(UUID workspace) {
+    public UUID cardBoard(UUID card) {
+        return jdbc.sql("SELECT board_id FROM cards WHERE id = :id").param("id", card)
+                .query(UUID.class).optional().orElseThrow(() -> missing());
+    }
+
+    public void lockWorkspace(UUID workspace) {
         jdbc.sql("SELECT id FROM workspaces WHERE id = :workspace AND archived_at IS NULL FOR UPDATE")
                 .param("workspace", workspace).query(UUID.class).optional().orElseThrow(() -> missing());
     }
@@ -83,8 +96,12 @@ public class AccessPolicy {
     public enum MembershipStatus { ACTIVE, SUSPENDED }
 
     public record BoardAccess(UUID workspaceId, WorkspaceRole workspaceRole, BoardRole boardRole) {
+        public boolean writesBoard() {
+            return workspaceRole != WorkspaceRole.VIEWER && boardRole != BoardRole.VIEWER;
+        }
+
         public boolean managesBoard() {
-            return workspaceRole != WorkspaceRole.VIEWER && boardRole == BoardRole.ADMIN;
+            return writesBoard() && boardRole == BoardRole.ADMIN;
         }
     }
 }

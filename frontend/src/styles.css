@@ -69,6 +69,68 @@ button:disabled { opacity: 0.65; cursor: wait; }
 .board-list li { border: 1px solid #e5e9ef; border-radius: 0.4rem; padding: 0.25rem 0.5rem; }
 .board-list strong { margin-right: 0.5rem; }
 
+.board-heading, .column-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.kanban-columns {
+  display: grid;
+  grid-auto-columns: minmax(15rem, 1fr);
+  grid-auto-flow: column;
+  align-items: start;
+  gap: 0.85rem;
+  overflow-x: auto;
+  padding: 0.75rem 0.25rem;
+}
+.kanban-column {
+  background: #f4f6f9;
+  border: 1px solid #dce2ea;
+  border-radius: 0.65rem;
+  padding: 0.85rem;
+  min-height: 10rem;
+}
+.column-heading h3 { margin: 0; font-size: 1rem; }
+.column-heading { margin-bottom: 0.75rem; }
+.kanban-card {
+  background: white;
+  border: 1px solid #dce2ea;
+  border-radius: 0.5rem;
+  margin-bottom: 0.65rem;
+  padding: 0.4rem 0.55rem;
+  overflow-wrap: anywhere;
+}
+.kanban-card[draggable="true"] { cursor: grab; }
+.kanban-card .nav-button { padding: 0.35rem; }
+.kanban-card p, .history-list p { margin: 0.15rem 0.35rem 0.35rem; }
+.card-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.25rem; }
+.card-tags span { background: #e7eefc; padding: 0.15rem 0.45rem; border-radius: 0.3rem; font-size: 0.8rem; }
+.card-fields, .card-label-options { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.card-label-options label { display: inline-flex; align-items: center; }
+.card-detail { margin: 0.85rem 0; }
+.card-detail textarea { min-height: 5rem; }
+textarea { font: inherit; border: 1px solid #9eabbc; border-radius: 0.4rem; padding: 0.6rem; resize: vertical; }
+.card-readonly, .comment-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.card-discussion, .board-settings, .column-settings { margin-top: 1rem; }
+.card-discussion h3 { margin-top: 0.9rem; }
+.history-list { padding: 0; list-style: none; }
+.history-list li { border-top: 1px solid #e5e9ef; padding: 0.5rem 0; }
+summary { cursor: pointer; font-weight: 600; }
+.column-settings form { margin-top: 0.65rem; }
+
+.handoff-form { margin: 0.85rem 0; max-width: 36rem; }
+.handoff-form textarea { min-height: 4rem; }
+.handoff-setting { margin-top: 0.85rem; }
+.handoff-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.75rem; }
+.handoff-facts dt { color: #516078; font-size: 0.85rem; }
+.handoff-facts dd { margin: 0.25rem 0 0; overflow-wrap: anywhere; }
+.handoff-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.shared-brief { white-space: pre-wrap; overflow-wrap: anywhere; }
+.handoff-reference { overflow-wrap: anywhere; }
+.checkbox-label { display: flex; gap: 0.35rem; align-items: center; padding-block: 0.55rem; }
+
 @media (max-width: 46rem) {
   .directory { grid-template-columns: 1fr; gap: 1rem; }
   .sidebar { border-right: 0; border-bottom: 1px solid #dce2ea; padding: 0 0 0.75rem; }

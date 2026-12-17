@@ -54,9 +54,10 @@ Use UUID primary keys for resources, `timestamptz` for instants, and an IANA tim
 | `board_memberships` | `(board_id, user_id)` composite key, `workspace_id`, `role`, `status`. Foreign keys require the board and the user’s workspace membership to share that workspace. |
 | `invitations`, `password_reset_tokens` | `id`, token digest, expiry, consumed timestamp. An invitation identifies the email and intended workspace and board grants. A reset token identifies its user. |
 | Spring Session tables | Server-side sessions and attributes. Index the authenticated principal so password reset can invalidate the user’s sessions. |
-| `boards`, `board_columns` | Board stores `workspace_id`, title, archive state and version. Column stores `board_id`, title, position, and immutable category `TODO`, `ACTIVE`, or `DONE`. Archive an empty column only. |
+| `boards`, `board_columns` | Boards have an order within their workspace. Columns have an order within their board, a version, and an immutable category `TODO`, `ACTIVE`, or `DONE`. Current and new boards start with one column per category. A column with active cards cannot be archived. |
 | `cards` | `id`, `board_id`, `column_id`, position, title, description, `assignee_id`, priority, due date, version, archive metadata. Composite FKs keep cards in columns of their own board. Assignee must be an active member of that board when assigned. |
 | `labels`, `card_labels`, `card_comments` | Labels are board scoped. Card-label relation has a unique card and label pair with same-board FKs. Comments retain author, body, and timestamps. |
+| `board_activity` | Board-scoped activity records the actor, action, timestamp, summary, and optional card. Card and board history share these rows. An activity write commits with the action it records. |
 
 ### Handoffs and notifications
 
@@ -101,6 +102,7 @@ Use UUID primary keys for resources, `timestamptz` for instants, and an IANA tim
 | --- | --- | --- |
 | `DRAFT` | Requester publishes a prepared brief, initial date, and optional local card links through an active route. | `AWAITING_AGREEMENT`. The brief and its attachments become an immutable shared snapshot. The receiving coordinator gains shared access and required card gates activate. |
 | `AWAITING_AGREEMENT` | Non-proposing side accepts the current pending proposal. | `IN_PROGRESS`. The proposed instant becomes the first commitment. A decline keeps the handoff awaiting agreement. |
+| `AWAITING_AGREEMENT` | Either participant proposes or counterproposes a date, including after a decline. | `AWAITING_AGREEMENT`. A new proposal supersedes any pending one. The agreed deadline stays unset until first acceptance. |
 | `IN_PROGRESS` or `IN_REVIEW` | Either side proposes a new date. The other side accepts or declines the current proposal. | The existing commitment remains until acceptance. A newer proposal supersedes the prior pending one. Workflow state stays the same. |
 | `IN_PROGRESS` or `IN_REVIEW` | Fulfiller submits the next evidence revision. | `IN_REVIEW`. The new submission becomes the current delivery and prior submissions stay in history. |
 | `IN_REVIEW` | Requester asks for changes on the current revision with a reason. | `IN_PROGRESS`. Another submission is required before approval. |
@@ -108,6 +110,8 @@ Use UUID primary keys for resources, `timestamptz` for instants, and an IANA tim
 | Any published nonterminal state | Requester cancels with a reason. | `CANCELLED`. Close pending proposals and preserve unresolved gates for explicit waiver or replacement. |
 
 The requester and fulfiller must be distinct accounts. Date acceptance requires both the opposite side and a different account from the recorded proposer. These checks also apply after reassignment.
+
+Week 4 publishes a text-only title and brief. Workspace administrators configure a directional route and a receiving writer. Source-board writers see the alias in their draft view. A published handoff exposes the shared brief, participants, deadlines, and shared timeline. A board admin’s recovery view exposes only the handoff reference, status, revision, and own-side participant.
 
 A required gate can be attached only to an unarchived `TODO` card on the requester board. Publishing or attaching checks card eligibility again in the transaction. A move to any active or done column requires **all** required gates to reference accepted handoffs. Waivers and replacements are local overrides with audit entries. Replace a cancelled gate and add the new one in the same transaction. A blocked card stays in `TODO` until eligible. Archive only after its required gates are resolved, and restore a card into `TODO`. Column categories are fixed after creation so changing a column’s label cannot bypass the gate. The first release models card-to-handoff gates, with no recursive card dependency graph.
 
@@ -122,12 +126,17 @@ Use `/api/v1`, validated body DTOs, UTC timestamps in responses, and cursor pagi
 | Surface | Representative routes and actions |
 | --- | --- |
 | Auth and access | `/session`, `/invitations/accept`, `/password-resets`, `/password-resets/confirm`, `/workspaces/{id}/members`, `/boards/{id}/members`, and workspace handoff route management. |
-| Boards and cards | `/boards/{id}/columns`, `/boards/{id}/cards`, `/cards/{id}`, `/cards/{id}/move`, `/cards/{id}/comments`, and `/cards/{id}/activity`. |
-| Handoff commands | `/handoffs` for drafts and scoped inbox, `/handoffs/{id}/publish`, `/handoffs/{id}/deadline-proposals`, `/deadline-proposals/{id}/accept` and `/decline`, `/handoffs/{id}/deliveries`, `/deliveries/{id}/approve` and `/request-changes`, and `/handoffs/{id}/cancel`. |
+| Boards and cards | `/boards/{id}/kanban` returns the ordered board with optional title, assignee, category, label, and due-by filters. `/boards/{id}/columns/{columnId}/cards` creates a card in a column. `/cards/{id}`, `/cards/{id}/move`, `/cards/{id}/comments`, `/cards/{id}/activity`, and `/boards/{id}/activity` expose card details, moves, and history. |
+| Handoff commands | `/workspaces/{id}/handoff-routes` manages routes and `/boards/{id}/handoff-drafts` opens board-local drafts. `/workspaces/{id}/handoffs` lists the participant inbox. `/handoffs/{id}` serves the published record with `/publish`, `/deadline-proposals`, `/messages`, `/history`, and `/cancel`. `/deadline-proposals/{id}/accept` and `/decline` target an exact proposal. `/boards/{id}/handoff-participants` provides own-side recovery. `/handoffs/{id}/evidence` lists and submits revisions. The `/request-changes` and `/approve` commands under that path take the exact `deliveryId`. |
 | Dependencies | `/cards/{id}/handoff-gates` for attach and list, and gate `waive` and `replace` commands. Shared handoff responses exclude the other board’s card references. |
-| Files and updates | Scoped file upload and authorized download, `/notifications`, and `/events` for the account’s browser stream. |
+| Files | `/cards/{id}/attachments` lists and uploads private card files. `/handoff-drafts/{id}/attachments` copies named files into the draft preview. `/handoffs/{id}/attachments` lists the shared brief files. `/handoffs/{id}/evidence/attachments` stages revision files. `/files/{id}` authorizes the download against the file’s current scope. Oversized requests return `413`. |
+| Updates | `/notifications` and `/events` for the account’s browser stream are planned for Week 6. |
 
-**File lifecycle.** Accept PDF and PNG, with pilot limits of five files per brief or submission and 10 MiB per file. Validate size, detected type, and allowed file types. Generate storage keys and serve private content as downloads. Use the upload owner’s staging grant until the file is attached. Prepare copies of explicitly shared board files under handoff scope before publication. Publish or submit only files ready to attach, and keep that attachment set immutable. Delayed cleanup removes abandoned staging objects after a documented retention window. Use synthetic attachments in the public demo. [OWASP file upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
+Card moves send `columnId`, `expectedVersion`, and an optional `beforeId` identifying the next card. Omit `beforeId` to append to the destination column. The server normalizes positions under the workspace lock and returns a conflict when the expected version or destination neighbor is stale. Comments and activity return up to 25 newest entries and use `beforeAt` with `beforeId` to get the next page.
+
+Publish sends the draft version, the reviewed attachment IDs, an optional local card ID, and a UUID `Idempotency-Key` header. Submit and approve also require a key. Reusing a key with different input returns `409`. A matching retry by a still-authorized participant returns the original result. Inbox and shared history use the same two-field cursor convention.
+
+**File lifecycle.** Accept PDF and PNG, with pilot limits of five files per brief or submission and 10 MiB per file. Validate size and match the detected signature to the extension and supplied media type. Generate storage keys and serve authorized downloads with no-store caching. Use the upload owner’s staging grant until the file is attached. Prepare copies of explicitly shared board files under handoff scope before publication. Publish or submit only files ready to attach, and keep that attachment set immutable. Unattached objects expire after 24 hours and a sweep claims them every 15 minutes. Use synthetic attachments in the public demo. [OWASP file upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
 
 ## 7. Events, testing, and operations
 

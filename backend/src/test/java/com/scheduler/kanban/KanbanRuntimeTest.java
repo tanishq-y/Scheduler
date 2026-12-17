@@ -10,14 +10,19 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import javax.sql.DataSource;
 
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -38,7 +43,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         useMainMethod = SpringBootTest.UseMainMethod.ALWAYS,
-        properties = {"server.servlet.session.cookie.secure=false", "kanban.demo.password=Demo integration password"})
+        properties = {"server.servlet.session.cookie.secure=false", "kanban.demo.password=Demo integration password",
+                "KANBAN_FILE_CLEANUP_INTERVAL_MS=500", "kanban.auth.sign-in-attempt-limit=80"})
 @Import(KanbanRuntimeTest.DatabaseConfiguration.class)
 @ActiveProfiles("demo")
 class KanbanRuntimeTest {
@@ -53,10 +59,18 @@ class KanbanRuntimeTest {
     private JdbcClient jdbc;
 
     @Autowired
+    private DataSource dataSource;
+
+    @Autowired
     private ObjectMapper json;
 
     @Autowired
+    @Qualifier("mailpit")
     private GenericContainer<?> mailpit;
+
+    @Autowired
+    @Qualifier("storage")
+    private GenericContainer<?> storage;
 
     @Test
     void migratesAnEmptyDatabaseAndServesTheFrontendAndReadiness() throws Exception {
@@ -188,6 +202,631 @@ class KanbanRuntimeTest {
         }
     }
 
+    @Test
+    void ordersCardsAndKeepsBoardChangesScopedAndAtomic() throws Exception {
+        String workspacePath = "/workspaces/" + workspace("Release Pilot");
+        try (var admin = new Browser(); var teammate = new Browser(); var viewer = new Browser()) {
+            admin.signIn("dev@example.test", DEMO_PASSWORD);
+            teammate.signIn("ravi@example.test", DEMO_PASSWORD);
+            viewer.signIn("meera@example.test", DEMO_PASSWORD);
+            String board = createdId(admin, workspacePath + "/boards", Map.of("title", "Release Kanban"));
+            String neighborBoard = createdId(admin, workspacePath + "/boards", Map.of("title", "Second Kanban"));
+            String boardPath = "/boards/" + board;
+            String kanban = boardPath + "/kanban";
+            var initial = json.readTree(admin.get(kanban).body());
+            assertThat(initial.path("columns").valueStream().map(column -> column.path("category").asText()).toList())
+                    .containsExactly("TODO", "ACTIVE", "DONE");
+            assertThat(teammate.status(kanban)).isEqualTo(404);
+            assertThat(admin.send("POST", boardPath + "/members",
+                    Map.of("email", "ravi@example.test", "role", "MEMBER")).statusCode()).isEqualTo(201);
+            assertThat(admin.send("POST", boardPath + "/members",
+                    Map.of("email", "meera@example.test", "role", "MEMBER")).statusCode()).isEqualTo(201);
+
+            assertThat(admin.send("PATCH", boardPath, Map.of("title", "Release Work", "expectedVersion", 0)).statusCode())
+                    .isEqualTo(204);
+            assertThat(admin.send("POST", "/boards/" + neighborBoard + "/reorder",
+                    Map.of("beforeId", board, "expectedVersion", 0)).statusCode()).isEqualTo(204);
+            assertThat(json.readTree(admin.get(workspacePath + "/boards").body()).valueStream()
+                    .map(node -> node.path("id").asText()).filter(id -> id.equals(board) || id.equals(neighborBoard)).toList())
+                    .containsExactly(neighborBoard, board);
+
+            String todo = initial.path("columns").path(0).path("id").asText();
+            String active = initial.path("columns").path(1).path("id").asText();
+            String done = initial.path("columns").path(2).path("id").asText();
+            String extra = createdId(admin, boardPath + "/columns", Map.of("title", "Review Queue", "category", "ACTIVE"));
+            String extraPath = boardPath + "/columns/" + extra;
+            assertThat(admin.send("PATCH", extraPath, Map.of("title", "Review", "expectedVersion", 0)).statusCode()).isEqualTo(204);
+            assertThat(admin.send("POST", extraPath + "/reorder", Map.of("beforeId", done, "expectedVersion", 1)).statusCode())
+                    .isEqualTo(204);
+            assertThat(admin.send("POST", extraPath + "/archive", Map.of("expectedVersion", 2)).statusCode()).isEqualTo(204);
+
+            String label = createdId(admin, boardPath + "/labels", Map.of("name", "Release"));
+            String foreignLabel = createdId(teammate, "/boards/" + board("QA") + "/labels", Map.of("name", "Private QA"));
+            String assignee = user("ravi@example.test").toString();
+            String cards = boardPath + "/columns/" + todo + "/cards";
+            var input = Map.of("title", "Review API contract", "description", "Confirm the acceptance checks.",
+                    "assigneeId", assignee, "priority", "HIGH", "dueDate", "2027-01-15", "labelIds", List.of(label));
+            var foreignAssignment = Map.of("title", "Cross-board assignment", "description", "", "priority", "NORMAL",
+                    "assigneeId", user("ishan@example.test").toString(), "labelIds", List.of());
+            var foreignLabelInput = Map.of("title", "Cross-board label", "description", "", "priority", "NORMAL",
+                    "labelIds", List.of(foreignLabel));
+            assertThat(admin.send("POST", cards, foreignAssignment).statusCode()).isEqualTo(422);
+            assertThat(admin.send("POST", cards, foreignLabelInput).statusCode()).isEqualTo(422);
+            assertThat(viewer.send("POST", cards, input).statusCode()).isEqualTo(403);
+            assertThat(viewer.status(kanban)).isEqualTo(200);
+            String first = createdId(admin, cards, input);
+            String second = createdId(teammate, cards, Map.of("title", "Draft release notes", "description", "",
+                    "priority", "NORMAL", "labelIds", List.of()));
+            String firstPath = "/cards/" + first;
+            String secondPath = "/cards/" + second;
+            assertThat(json.readTree(admin.get(kanban + "?q=api&status=TODO&assignee=" + assignee
+                    + "&label=" + label + "&dueBefore=2027-01-15").body()).path("cards").valueStream()
+                    .map(node -> node.path("id").asText()).toList()).containsExactly(first);
+            assertThat(admin.send("POST", boardPath + "/columns/" + todo + "/archive",
+                    Map.of("expectedVersion", 0)).statusCode()).isEqualTo(409);
+            assertThat(admin.send("POST", firstPath + "/move", Map.of("columnId", extra, "expectedVersion", 0)).statusCode())
+                    .isEqualTo(404);
+            assertThat(admin.send("POST", firstPath + "/move", Map.of("columnId", active, "beforeId", second,
+                    "expectedVersion", 0)).statusCode()).isEqualTo(409);
+            assertThat(json.readTree(admin.get(firstPath + "/activity").body()).path("items").size()).isEqualTo(1);
+
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var a = executor.submit(() -> admin.send("POST", firstPath + "/move",
+                        Map.of("columnId", active, "expectedVersion", 0)).statusCode());
+                var b = executor.submit(() -> teammate.send("POST", firstPath + "/move",
+                        Map.of("columnId", done, "expectedVersion", 0)).statusCode());
+                assertThat(new Integer[] {a.get(15, TimeUnit.SECONDS), b.get(15, TimeUnit.SECONDS)})
+                        .containsExactlyInAnyOrder(204, 409);
+            }
+            var moved = json.readTree(admin.get(firstPath).body());
+            String target = moved.path("columnId").asText();
+            assertThat(target).isIn(active, done);
+            assertThat(moved.path("position").asInt()).isZero();
+            var remaining = json.readTree(teammate.get(secondPath).body());
+            assertThat(teammate.send("POST", secondPath + "/move", Map.of("columnId", target, "beforeId", first,
+                    "expectedVersion", remaining.path("version").asLong())).statusCode()).isEqualTo(204);
+            var reloaded = json.readTree(admin.get(kanban).body()).path("cards");
+            assertThat(reloaded.valueStream().map(node -> node.path("id").asText()).toList()).containsExactly(second, first);
+            assertThat(reloaded.valueStream().map(node -> node.path("position").asInt()).toList()).containsExactly(0, 1);
+
+            var update = new HashMap<String, Object>(input);
+            update.put("expectedVersion", 0);
+            assertThat(admin.send("PATCH", firstPath, update).statusCode()).isEqualTo(409);
+            update.put("expectedVersion", json.readTree(admin.get(firstPath).body()).path("version").asLong());
+            update.put("title", "Verify API contract");
+            assertThat(admin.send("PATCH", firstPath, update).statusCode()).isEqualTo(200);
+
+            assertThat(viewer.send("POST", firstPath + "/comments", Map.of("body", "Read-only")).statusCode()).isEqualTo(403);
+            for (int index = 1; index <= 26; index++) {
+                assertThat(teammate.send("POST", firstPath + "/comments", Map.of("body", "Review note " + index)).statusCode())
+                        .isEqualTo(201);
+            }
+            var firstPage = json.readTree(viewer.get(firstPath + "/comments").body());
+            assertThat(firstPage.path("items").size()).isEqualTo(25);
+            var cursor = firstPage.path("next");
+            String next = "?beforeAt=" + URLEncoder.encode(cursor.path("beforeAt").asText(), StandardCharsets.UTF_8)
+                    + "&beforeId=" + cursor.path("beforeId").asText();
+            var older = json.readTree(viewer.get(firstPath + "/comments" + next).body()).path("items");
+            assertThat(older.size()).isEqualTo(1);
+            assertThat(older.path(0).path("body").asText()).isEqualTo("Review note 1");
+            assertThat(viewer.get(firstPath + "/activity").statusCode()).isEqualTo(200);
+            assertThat(admin.get(boardPath + "/activity").statusCode()).isEqualTo(200);
+
+            long archivedVersion = json.readTree(admin.get(firstPath).body()).path("version").asLong();
+            assertThat(admin.send("POST", firstPath + "/archive", Map.of("expectedVersion", archivedVersion)).statusCode())
+                    .isEqualTo(204);
+            assertThat(json.readTree(admin.get(kanban).body()).path("cards").valueStream()
+                    .map(node -> node.path("id").asText()).toList()).containsExactly(second);
+            long boardVersion = json.readTree(admin.get(kanban).body()).path("board").path("version").asLong();
+            assertThat(admin.send("POST", boardPath + "/archive", Map.of("expectedVersion", boardVersion)).statusCode())
+                    .isEqualTo(204);
+            assertThat(viewer.status(firstPath)).isEqualTo(404);
+        }
+    }
+
+    @Test
+    void upgradesExistingWeekTwoBoardsWithTheirMembershipsAndDefaultColumns() {
+        Flyway.configure().dataSource(dataSource).schemas("week3_upgrade").defaultSchema("week3_upgrade")
+                .target("3").load().migrate();
+        UUID workspace = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        UUID board = UUID.randomUUID();
+        jdbc.sql("INSERT INTO week3_upgrade.workspaces (id, name, time_zone) VALUES (:id, 'Existing Workspace', 'UTC')")
+                .param("id", workspace).update();
+        jdbc.sql("INSERT INTO week3_upgrade.users (id, email_normalized, password_hash) VALUES (:id, 'existing@example.test', 'fixture')")
+                .param("id", actor).update();
+        jdbc.sql("INSERT INTO week3_upgrade.workspace_memberships (workspace_id, user_id, role) VALUES (:workspace, :actor, 'OWNER')")
+                .param("workspace", workspace).param("actor", actor).update();
+        jdbc.sql("INSERT INTO week3_upgrade.boards (id, workspace_id, title) VALUES (:board, :workspace, 'Existing Board')")
+                .param("board", board).param("workspace", workspace).update();
+        jdbc.sql("""
+                INSERT INTO week3_upgrade.board_memberships (board_id, workspace_id, user_id, role)
+                VALUES (:board, :workspace, :actor, 'ADMIN')
+                """).param("board", board).param("workspace", workspace).param("actor", actor).update();
+
+        Flyway.configure().dataSource(dataSource).schemas("week3_upgrade").defaultSchema("week3_upgrade").load().migrate();
+        assertThat(jdbc.sql("SELECT title FROM week3_upgrade.boards WHERE id = :board AND position = 0")
+                .param("board", board).query(String.class).single()).isEqualTo("Existing Board");
+        assertThat(jdbc.sql("SELECT role FROM week3_upgrade.board_memberships WHERE board_id = :board AND user_id = :actor")
+                .param("board", board).param("actor", actor).query(String.class).single()).isEqualTo("ADMIN");
+        assertThat(jdbc.sql("SELECT category FROM week3_upgrade.board_columns WHERE board_id = :board ORDER BY position")
+                .param("board", board).query(String.class).list()).containsExactly("TODO", "ACTIVE", "DONE");
+    }
+
+    @Test
+    void privateHandoffsCommitDeadlinesAndRecoverParticipantsWithoutSharingBoardContent() throws Exception {
+        String workspace = "/workspaces/" + workspace("Release Pilot");
+        String routes = workspace + "/handoff-routes";
+        UUID ravi = user("ravi@example.test");
+        UUID nila = user("nila@example.test");
+        String friday = "2027-01-15T11:30:00Z";
+        String monday = "2027-01-18T11:30:00Z";
+
+        try (var engineering = new Browser(); var qa = new Browser(); var recovery = new Browser()) {
+            engineering.signIn("dev@example.test", DEMO_PASSWORD);
+            qa.signIn("ravi@example.test", DEMO_PASSWORD);
+            recovery.signIn("nila@example.test", DEMO_PASSWORD);
+            String source = createdId(engineering, workspace + "/boards", Map.of("title", "Private engineering workflow"));
+            String target = createdId(engineering, workspace + "/boards", Map.of("title", "Private QA workflow"));
+            String sourcePath = "/boards/" + source;
+            String targetPath = "/boards/" + target;
+            grant(engineering, sourcePath, "nila@example.test", "ADMIN");
+            grant(engineering, targetPath, "ravi@example.test", "MEMBER");
+            grant(engineering, targetPath, "nila@example.test", "MEMBER");
+            assertThat(qa.status(routes)).isEqualTo(403);
+            assertThat(engineering.status(routes + "/candidates?boardId=" + target)).isEqualTo(200);
+            var foreignRoute = engineering.send("POST", routes, Map.of("sourceBoardId", source,
+                    "targetBoardId", board("Independent Board"), "alias", "Foreign", "coordinatorId", ravi));
+            assertThat(foreignRoute.statusCode()).isEqualTo(422);
+            String route = createdId(engineering, routes, Map.of("sourceBoardId", source, "targetBoardId", target,
+                    "alias", "QA evidence", "coordinatorId", ravi));
+            assertThat(engineering.get(sourcePath + "/handoff-routes").body()).contains("QA evidence")
+                    .doesNotContain(target, "ravi@example.test", "Private QA workflow");
+
+            String column = read(engineering, sourcePath + "/kanban").path("columns").path(0).path("id").asText();
+            String privateCard = createdId(engineering, sourcePath + "/columns/" + column + "/cards",
+                    Map.of("title", "Internal release checklist", "description", "", "priority", "NORMAL", "labelIds", List.of()));
+            assertThat(engineering.send("POST", "/cards/" + privateCard + "/comments",
+                    Map.of("body", "Internal-only build notes")).statusCode()).isEqualTo(201);
+
+            String draft = createdId(engineering, sourcePath + "/handoff-drafts", Map.of("routeId", route,
+                    "title", "Review request", "brief", "Please attach a QA report when ready.", "deadline", friday,
+                    "timeZone", "Asia/Kolkata", "reason", "Release preparation"));
+            String handoff = "/handoffs/" + draft;
+            assertThat(qa.status("/handoff-drafts/" + draft)).isEqualTo(404);
+            assertThat(qa.status(handoff)).isEqualTo(404);
+            assertThat(read(qa, workspace + "/handoffs").path("items").size()).isZero();
+            assertThat(engineering.send("PATCH", "/handoff-drafts/" + draft, Map.of("title", "Release evidence",
+                    "brief", "Share the QA summary and known regressions.", "deadline", friday,
+                    "timeZone", "Asia/Kolkata", "reason", "Release preparation", "expectedVersion", 0)).statusCode()).isEqualTo(200);
+            assertThat(read(engineering, "/handoff-drafts/" + draft).path("brief").asText())
+                    .isEqualTo("Share the QA summary and known regressions.");
+
+            var headers = Map.of("Idempotency-Key", UUID.randomUUID().toString());
+            var published = engineering.send("POST", handoff + "/publish", Map.of("expectedVersion", 1), headers);
+            assertThat(published.statusCode()).isEqualTo(200);
+            assertThat(engineering.send("POST", handoff + "/publish", Map.of("expectedVersion", 1), headers).body())
+                    .isEqualTo(published.body());
+            assertThat(engineering.send("POST", handoff + "/publish", Map.of("expectedVersion", 0), headers).statusCode()).isEqualTo(409);
+            assertThat(jdbc.sql("SELECT count(*) FROM deadline_proposals WHERE handoff_id = :handoff")
+                    .param("handoff", UUID.fromString(draft)).query(Integer.class).single()).isEqualTo(1);
+            assertThat(qa.get(handoff).body()).contains("Share the QA summary and known regressions.")
+                    .doesNotContain(source, target, privateCard, "Internal release checklist", "Internal-only build notes", "routeId");
+            assertThat(qa.status(sourcePath + "/kanban")).isEqualTo(404);
+            assertThat(qa.status("/cards/" + privateCard)).isEqualTo(404);
+            assertThat(qa.status("/cards/" + privateCard + "/comments")).isEqualTo(404);
+            assertThat(recovery.status(handoff)).isEqualTo(404);
+            assertThat(recovery.get(sourcePath + "/handoff-participants").body()).contains(draft)
+                    .doesNotContain("Share the QA", target, "ravi@example.test", privateCard);
+            assertThat(read(qa, workspace + "/handoffs").path("items").path(0).path("id").asText()).isEqualTo(draft);
+
+            String initial = read(qa, handoff).path("pending").path("id").asText();
+            assertThat(decide(engineering, initial, "accept")).isEqualTo(403);
+            assertThat(decide(qa, initial, "decline")).isEqualTo(204);
+            assertThat(read(qa, handoff).path("committed").isNull()).isTrue();
+            assertThat(propose(qa, handoff, friday, version(qa, handoff))).isEqualTo(204);
+            String fridayProposal = read(qa, handoff).path("pending").path("id").asText();
+            assertThat(decide(engineering, fridayProposal, "accept")).isEqualTo(204);
+            assertThat(read(qa, handoff).path("status").asText()).isEqualTo("IN_PROGRESS");
+
+            assertThat(propose(engineering, handoff, "2027-01-16T11:30:00Z", version(engineering, handoff))).isEqualTo(204);
+            String stale = read(qa, handoff).path("pending").path("id").asText();
+            long raceVersion = version(qa, handoff);
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var a = executor.submit(() -> propose(engineering, handoff, monday, raceVersion));
+                var b = executor.submit(() -> propose(qa, handoff, "2027-01-19T11:30:00Z", raceVersion));
+                assertThat(new Integer[] {a.get(15, TimeUnit.SECONDS), b.get(15, TimeUnit.SECONDS)})
+                        .containsExactlyInAnyOrder(204, 409);
+            }
+            assertThat(decide(qa, stale, "accept")).isEqualTo(409);
+            assertThat(propose(qa, handoff, monday, version(qa, handoff))).isEqualTo(204);
+            var change = read(engineering, handoff);
+            assertThat(change.path("committed").path("deadline").asText()).isEqualTo(friday);
+            assertThat(change.path("pending").path("deadline").asText()).isEqualTo(monday);
+            String mondayProposal = change.path("pending").path("id").asText();
+            assertThat(decide(qa, mondayProposal, "accept")).isEqualTo(403);
+            assertThat(decide(engineering, mondayProposal, "accept")).isEqualTo(204);
+            assertThat(read(qa, handoff).path("committed").path("deadline").asText()).isEqualTo(monday);
+            assertThat(qa.send("POST", handoff + "/messages", Map.of("body", "The scoped QA summary will follow.")).statusCode()).isEqualTo(204);
+            assertThat(engineering.get(handoff + "/history").body()).contains("The scoped QA summary will follow.")
+                    .doesNotContain("Internal-only build notes", source, target, privateCard);
+            assertThat(recovery.status(handoff + "/history")).isEqualTo(404);
+
+            String another = createdId(engineering, sourcePath + "/handoff-drafts", Map.of("routeId", route,
+                    "title", "Next release", "brief", "A second request.", "deadline", friday, "timeZone", "Asia/Kolkata", "reason", ""));
+            assertThat(propose(qa, handoff, "2027-01-20T11:30:00Z", version(qa, handoff))).isEqualTo(204);
+            String selfProposal = read(qa, handoff).path("pending").path("id").asText();
+            assertThat(engineering.send("PATCH", targetPath + "/members/" + ravi,
+                    Map.of("role", "MEMBER", "status", "SUSPENDED")).statusCode()).isEqualTo(204);
+            assertThat(qa.status(handoff)).isEqualTo(404);
+            assertThat(qa.status(handoff + "/history")).isEqualTo(404);
+            assertThat(read(qa, workspace + "/handoffs").path("items").size()).isZero();
+            var unavailable = engineering.send("POST", "/handoffs/" + another + "/publish", Map.of("expectedVersion", 0),
+                    Map.of("Idempotency-Key", UUID.randomUUID().toString()));
+            assertThat(unavailable.statusCode()).isEqualTo(409);
+            assertThat(json.readTree(unavailable.body()).path("code").asText()).isEqualTo("INELIGIBLE_COORDINATOR");
+            assertThat(read(engineering, "/handoff-drafts/" + another).path("version").asLong()).isZero();
+            assertThat(engineering.send("PATCH", targetPath + "/handoff-participants/" + draft,
+                    Map.of("userId", nila, "expectedVersion", version(engineering, handoff))).statusCode()).isEqualTo(204);
+            grant(engineering, sourcePath, "ravi@example.test", "MEMBER");
+            assertThat(engineering.send("PATCH", sourcePath + "/handoff-participants/" + draft,
+                    Map.of("userId", ravi, "expectedVersion", version(engineering, handoff))).statusCode()).isEqualTo(204);
+            assertThat(engineering.status(handoff)).isEqualTo(404);
+            assertThat(engineering.send("POST", handoff + "/publish", Map.of("expectedVersion", 1), headers).statusCode()).isEqualTo(404);
+            assertThat(read(qa, handoff).path("canDecide").asBoolean()).isFalse();
+            assertThat(decide(qa, selfProposal, "accept")).isEqualTo(403);
+            assertThat(qa.send("POST", handoff + "/cancel", Map.of("reason", "Release moved to another cycle",
+                    "expectedVersion", version(qa, handoff))).statusCode()).isEqualTo(204);
+            assertThat(read(recovery, handoff).path("status").asText()).isEqualTo("CANCELLED");
+            assertThat(read(recovery, handoff).path("pending").isNull()).isTrue();
+            assertThat(recovery.get(handoff + "/history").body()).contains("Release moved to another cycle", "ravi@example.test");
+            assertThat(engineering.send("PATCH", routes + "/" + route, Map.of("alias", "QA evidence", "enabled", false,
+                    "expectedVersion", 0, "coordinatorId", ravi)).statusCode()).isEqualTo(200);
+            assertThat(engineering.get(sourcePath + "/handoff-routes").body()).isEqualTo("[]");
+        }
+    }
+
+    @Test
+    void validatesAndSharesOnlyExplicitCopiesAndApprovesTheCurrentEvidence() throws Exception {
+        try (Browser admin = new Browser(); Browser engineer = new Browser(); Browser qa = new Browser(); Browser viewer = new Browser()) {
+            var fixture = weekFive(admin, engineer, qa, "Files");
+            viewer.signIn("meera@example.test", DEMO_PASSWORD);
+            grant(admin, fixture.source(), "meera@example.test", "MEMBER");
+            String card = releaseCard(engineer, fixture);
+            String upload = card + "/attachments";
+            byte[] pdf = syntheticPdf("Private release notes");
+            assertThat(engineer.upload(upload, "bad.pdf", "application/pdf", "not a PDF".getBytes(StandardCharsets.UTF_8), true)
+                    .statusCode()).isEqualTo(422);
+            assertThat(engineer.upload(upload, "large.pdf", "application/pdf", new byte[10 * 1024 * 1024 + 1], true)
+                    .statusCode()).isEqualTo(413);
+            assertThat(engineer.upload(upload, "interrupted.pdf", "application/pdf", pdf, false).statusCode()).isEqualTo(400);
+            assertThat(read(engineer, upload).size()).isZero();
+            String privateFile = uploaded(engineer, upload, "release.pdf", pdf);
+            assertThat(qa.status("/files/" + privateFile)).isEqualTo(404);
+            assertThat(engineer.get("/files/" + privateFile).body()).isEqualTo(new String(pdf, StandardCharsets.UTF_8));
+
+            // PostgreSQL holds the reference. An unsigned request to the object store must be denied.
+            String objectKey = jdbc.sql("SELECT object_key FROM files WHERE id = :id")
+                    .param("id", UUID.fromString(privateFile)).query(String.class).single();
+            var unsigned = HttpRequest.newBuilder(URI.create("http://" + storage.getHost() + ":" + storage.getMappedPort(9000)
+                    + "/kanban-files/" + objectKey)).build();
+            try (var client = HttpClient.newHttpClient()) {
+                assertThat(client.send(unsigned, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+            }
+
+            String draft = newDraft(engineer, fixture, "Explicit copy");
+            String preview = "/handoff-drafts/" + draft + "/attachments";
+            String copy = createdId(engineer, preview, Map.of("fileId", privateFile));
+            assertThat(copy).isNotEqualTo(privateFile);
+            assertThat(qa.status("/files/" + copy)).isEqualTo(404);
+            assertThat(qa.status(preview)).isEqualTo(404);
+            assertThat(read(engineer, preview).path(0).path("filename").asText()).isEqualTo("release.pdf");
+            String handoff = publishAndAgree(engineer, qa, draft, card, List.of(copy));
+            assertThat(qa.status(card)).isEqualTo(404);
+            assertThat(qa.status("/files/" + privateFile)).isEqualTo(404);
+            var download = qa.get("/files/" + copy);
+            assertThat(download.statusCode()).isEqualTo(200);
+            assertThat(download.body()).isEqualTo(new String(pdf, StandardCharsets.UTF_8));
+            assertThat(download.headers().firstValue("Content-Disposition").orElseThrow()).startsWith("attachment;");
+            assertThat(download.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
+            assertThat(read(viewer, card + "/handoff-gates").path("blockingCount").asInt()).isEqualTo(1);
+            assertThat(read(viewer, card + "/handoff-gates").path("gates").size()).isZero();
+            assertThat(viewer.status("/files/" + copy)).isEqualTo(404);
+            assertThat(move(engineer, card, fixture.done())).isEqualTo(409);
+
+            String evidence = handoff + "/evidence";
+            Map<String, Object> foreign = submission(qa, handoff, "Foreign file", privateFile);
+            assertThat(qa.send("POST", evidence, foreign, commandKey()).statusCode()).isEqualTo(422);
+            String stage = uploaded(qa, evidence + "/attachments", "qa-v1.pdf", syntheticPdf("QA report v1"));
+            assertThat(engineer.status("/files/" + stage)).isEqualTo(404);
+            Map<String, Object> first = submission(qa, handoff, "Report v1", stage);
+            Map<String, String> submitKey = commandKey();
+            String v1 = responseId(qa.send("POST", evidence, first, submitKey), 201);
+            assertThat(responseId(qa.send("POST", evidence, first, submitKey), 201)).isEqualTo(v1);
+            assertThat(engineer.status("/files/" + stage)).isEqualTo(200);
+            assertThat(qa.send("POST", evidence + "/approve", Map.of("deliveryId", v1), commandKey()).statusCode()).isEqualTo(403);
+            assertThat(engineer.send("POST", evidence + "/request-changes",
+                    Map.of("deliveryId", v1, "reason", "Add regression results")).statusCode()).isEqualTo(204);
+            assertThat(engineer.send("POST", evidence + "/approve", Map.of("deliveryId", v1), commandKey()).statusCode()).isEqualTo(409);
+
+            String stage2 = uploaded(qa, evidence + "/attachments", "qa-v2.pdf", syntheticPdf("QA report v2"));
+            String v2 = responseId(qa.send("POST", evidence, submission(qa, handoff, "Report v2", stage2), commandKey()), 201);
+            var stale = engineer.send("POST", evidence + "/approve", Map.of("deliveryId", v1), commandKey());
+            assertThat(stale.statusCode()).isEqualTo(409);
+            assertThat(stale.body()).contains("STALE_DELIVERY");
+            assertThat(read(engineer, evidence).path("revisions").path(1).path("files").path(0).path("id").asText())
+                    .isEqualTo(stage);
+            assertThat(qa.send("DELETE", handoff + "/staged-files/" + stage, null).statusCode()).isEqualTo(404);
+            Map<String, String> approveKey = commandKey();
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var a = executor.submit(() -> engineer.send("POST", evidence + "/approve", Map.of("deliveryId", v2), approveKey));
+                var b = executor.submit(() -> engineer.send("POST", evidence + "/approve", Map.of("deliveryId", v2), approveKey));
+                assertThat(responseId(a.get(15, TimeUnit.SECONDS), 200)).isEqualTo(v2);
+                assertThat(responseId(b.get(15, TimeUnit.SECONDS), 200)).isEqualTo(v2);
+            }
+            assertThat(engineer.send("POST", evidence + "/approve", Map.of("deliveryId", v1), approveKey).body())
+                    .contains("IDEMPOTENCY_CONFLICT");
+            assertThat(countFor("handoff_acceptances", handoff)).isEqualTo(1);
+            assertThat(countFor("outbox_events", handoff)).isEqualTo(1);
+            assertThat(read(engineer, evidence).path("acceptance").path("deliveryRevisionId").asText()).isEqualTo(v2);
+            assertThat(move(engineer, card, fixture.active())).isEqualTo(204);
+
+            String cleanupDraft = newDraft(engineer, fixture, "Abandoned preview");
+            String stagedCopy = createdId(engineer, "/handoff-drafts/" + cleanupDraft + "/attachments", Map.of("fileId", privateFile));
+            jdbc.sql("UPDATE files SET expires_at = clock_timestamp() - interval '1 second' WHERE id = :id")
+                    .param("id", UUID.fromString(stagedCopy)).update();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            while (fileExists(stagedCopy) && System.nanoTime() < deadline) Thread.sleep(100);
+            assertThat(fileExists(stagedCopy)).isFalse();
+            assertThat(engineer.status("/files/" + privateFile)).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void keepsMultipleGatesBlockedThroughApprovalRollbackCancellationAndReplacement() throws Exception {
+        try (Browser admin = new Browser(); Browser engineer = new Browser(); Browser qa = new Browser()) {
+            var fixture = weekFive(admin, engineer, qa, "Gates");
+            String card = releaseCard(engineer, fixture);
+            String first = publishAndAgree(engineer, qa, newDraft(engineer, fixture, "Primary"), card, List.of());
+            String second = publishAndAgree(engineer, qa, newDraft(engineer, fixture, "Secondary"), card, List.of());
+            assertThat(read(engineer, card + "/handoff-gates").path("blockingCount").asInt()).isEqualTo(2);
+            String evidence = first + "/evidence";
+            String delivery = responseId(qa.send("POST", evidence, submission(qa, first, "Rollback case"), commandKey()), 201);
+            Map<String, String> key = commandKey();
+            String failedHandoff = first.substring(first.lastIndexOf('/') + 1);
+            jdbc.sql("ALTER TABLE outbox_events ADD CONSTRAINT week5_test_failure CHECK (handoff_id <> '" + failedHandoff + "')").update();
+            try {
+                // Block the outbox insert after the approval has written state and history inside its transaction.
+                try (var blocker = dataSource.getConnection(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                    blocker.setAutoCommit(false);
+                    try {
+                        try (var statement = blocker.createStatement()) { statement.execute("LOCK TABLE outbox_events IN SHARE MODE"); }
+                        var approval = executor.submit(() -> engineer.send("POST", evidence + "/approve", Map.of("deliveryId", delivery), key));
+                        awaitDatabaseLock("INSERT INTO outbox_events%");
+                        assertThat(read(engineer, first).path("status").asText()).isEqualTo("IN_REVIEW");
+                        var move = executor.submit(() -> move(engineer, card, fixture.done()));
+                        awaitDatabaseLock("SELECT id FROM workspaces WHERE id = %FOR UPDATE");
+                        blocker.commit();
+                        assertThat(approval.get(15, TimeUnit.SECONDS).statusCode()).isEqualTo(500);
+                        assertThat(move.get(15, TimeUnit.SECONDS)).isEqualTo(409);
+                    } finally {
+                        blocker.rollback();
+                    }
+                }
+                assertThat(countFor("handoff_acceptances", first)).isZero();
+                assertThat(countFor("outbox_events", first)).isZero();
+                assertThat(engineer.get(first + "/history").body()).doesNotContain("EVIDENCE_APPROVED");
+                assertThat(read(engineer, card + "/handoff-gates").path("blockingCount").asInt()).isEqualTo(2);
+            } finally {
+                jdbc.sql("ALTER TABLE outbox_events DROP CONSTRAINT week5_test_failure").update();
+            }
+
+            assertThat(engineer.send("POST", evidence + "/approve", Map.of("deliveryId", delivery), key).statusCode()).isEqualTo(200);
+            assertThat(move(engineer, card, fixture.done())).isEqualTo(409);
+            assertThat(engineer.send("POST", second + "/cancel", Map.of("reason", "Route stopped",
+                    "expectedVersion", version(engineer, second))).statusCode()).isEqualTo(204);
+            assertThat(move(engineer, card, fixture.active())).isEqualTo(409);
+            var review = read(admin, card + "/handoff-gates").path("gates").valueStream()
+                    .filter(gate -> gate.path("cancellationReview").asBoolean()).findFirst().orElseThrow();
+            assertThat(review.path("sharedHandoffId").isNull()).isTrue();
+            String gatePath = card + "/handoff-gates/" + review.path("id").asText();
+            String replacement = publishAndAgree(engineer, qa, newDraft(engineer, fixture, "Replacement"), null, List.of());
+            String replacementId = replacement.substring(replacement.lastIndexOf('/') + 1);
+            var replace = Map.of("handoffId", replacementId, "reason", "Use the current QA path");
+            assertThat(engineer.send("POST", gatePath + "/replace", replace).statusCode()).isEqualTo(403);
+            assertThat(admin.send("POST", gatePath + "/replace", replace).statusCode()).isEqualTo(204);
+            assertThat(read(engineer, card + "/handoff-gates").path("blockingCount").asInt()).isEqualTo(1);
+            assertThat(move(engineer, card, fixture.active())).isEqualTo(409);
+            assertThat(engineer.send("POST", replacement + "/cancel", Map.of("reason", "Pilot cancelled",
+                    "expectedVersion", version(engineer, replacement))).statusCode()).isEqualTo(204);
+            String waiver = read(admin, card + "/handoff-gates").path("gates").valueStream()
+                    .filter(gate -> gate.path("cancellationReview").asBoolean()).findFirst().orElseThrow().path("id").asText();
+            assertThat(admin.send("POST", card + "/handoff-gates/" + waiver + "/waive",
+                    Map.of("reason", "Board owner accepted the risk")).statusCode()).isEqualTo(204);
+            assertThat(move(engineer, card, fixture.done())).isEqualTo(204);
+            assertThat(engineer.get(card + "/activity").body()).contains("Replaced the cancelled handoff", "Waived the cancelled handoff");
+        }
+    }
+
+    @Test
+    void serializesApprovalAgainstResubmissionAndPreventsSelfApprovalAfterReassignment() throws Exception {
+        try (Browser admin = new Browser(); Browser engineer = new Browser(); Browser qa = new Browser()) {
+            var fixture = weekFive(admin, engineer, qa, "Race");
+            String card = releaseCard(engineer, fixture);
+            String handoff = publishAndAgree(engineer, qa, newDraft(engineer, fixture, "Concurrent review"), card, List.of());
+            String path = handoff + "/evidence";
+            String v1 = responseId(qa.send("POST", path, submission(qa, handoff, "Concurrent v1"), commandKey()), 201);
+            var second = submission(qa, handoff, "Concurrent v2");
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var start = new java.util.concurrent.CountDownLatch(1);
+                var approve = executor.submit(() -> { start.await(); return engineer.send("POST", path + "/approve",
+                        Map.of("deliveryId", v1), commandKey()); });
+                var resubmit = executor.submit(() -> { start.await(); return qa.send("POST", path, second, commandKey()); });
+                start.countDown();
+                int approvalStatus = approve.get(15, TimeUnit.SECONDS).statusCode();
+                var submission = resubmit.get(15, TimeUnit.SECONDS);
+                if (approvalStatus == 200) {
+                    assertThat(submission.statusCode()).isEqualTo(409);
+                    assertThat(read(engineer, path).path("acceptance").path("deliveryRevisionId").asText()).isEqualTo(v1);
+                    assertThat(move(engineer, card, fixture.active())).isEqualTo(204);
+                } else {
+                    assertThat(approvalStatus).isEqualTo(409);
+                    String v2 = responseId(submission, 201);
+                    assertThat(read(engineer, path).path("currentDeliveryId").asText()).isEqualTo(v2);
+                    assertThat(move(engineer, card, fixture.active())).isEqualTo(409);
+                    assertThat(engineer.send("POST", path + "/approve", Map.of("deliveryId", v2), commandKey()).statusCode()).isEqualTo(200);
+                }
+                assertThat(countFor("outbox_events", handoff)).isEqualTo(1);
+            }
+
+            String reassigned = publishAndAgree(engineer, qa, newDraft(engineer, fixture, "Reassigned report"), null, List.of());
+            String delivery = responseId(qa.send("POST", reassigned + "/evidence", submission(qa, reassigned, "Ravi report"), commandKey()), 201);
+            grant(admin, fixture.source(), "ravi@example.test", "MEMBER");
+            grant(admin, fixture.target(), "nila@example.test", "MEMBER");
+            String handoffId = reassigned.substring(reassigned.lastIndexOf('/') + 1);
+            assertThat(admin.send("PATCH", fixture.target() + "/handoff-participants/" + handoffId,
+                    Map.of("userId", user("nila@example.test"), "expectedVersion", version(engineer, reassigned))).statusCode()).isEqualTo(204);
+            assertThat(admin.send("PATCH", fixture.source() + "/handoff-participants/" + handoffId,
+                    Map.of("userId", user("ravi@example.test"), "expectedVersion", version(engineer, reassigned))).statusCode()).isEqualTo(204);
+            assertThat(qa.send("POST", reassigned + "/evidence/approve",
+                    Map.of("deliveryId", delivery), commandKey()).statusCode()).isEqualTo(403);
+            assertThat(engineer.status(reassigned + "/evidence")).isEqualTo(404);
+            assertThat(countFor("handoff_acceptances", reassigned)).isZero();
+        }
+    }
+
+    private WeekFive weekFive(Browser admin, Browser engineer, Browser qa, String label) throws Exception {
+        admin.signIn("dev@example.test", DEMO_PASSWORD);
+        engineer.signIn("asha@example.test", DEMO_PASSWORD);
+        qa.signIn("ravi@example.test", DEMO_PASSWORD);
+        UUID workspace = UUID.randomUUID();
+        jdbc.sql("INSERT INTO workspaces (id, name, time_zone) VALUES (:id, :name, 'UTC')")
+                .param("id", workspace).param("name", "Week 5 " + label).update();
+        jdbc.sql("""
+                INSERT INTO workspace_memberships (workspace_id, user_id, role)
+                SELECT :workspace, id, CASE email_normalized WHEN 'dev@example.test' THEN 'OWNER'
+                    WHEN 'meera@example.test' THEN 'VIEWER' ELSE 'MEMBER' END
+                FROM users WHERE email_normalized IN
+                    ('dev@example.test', 'asha@example.test', 'ravi@example.test', 'meera@example.test', 'nila@example.test')
+                """).param("workspace", workspace).update();
+        String path = "/workspaces/" + workspace;
+        String sourceId = createdId(admin, path + "/boards", Map.of("title", "Week 5 " + label + " Engineering"));
+        String targetId = createdId(admin, path + "/boards", Map.of("title", "Week 5 " + label + " QA"));
+        String source = "/boards/" + sourceId;
+        String target = "/boards/" + targetId;
+        grant(admin, source, "asha@example.test", "MEMBER");
+        grant(admin, target, "ravi@example.test", "MEMBER");
+        String route = createdId(admin, path + "/handoff-routes", Map.of("sourceBoardId", sourceId, "targetBoardId", targetId,
+                "coordinatorId", user("ravi@example.test"), "alias", "Evidence review"));
+        var columns = read(engineer, source + "/kanban").path("columns");
+        return new WeekFive(source, target, route, column(columns, "TODO"), column(columns, "ACTIVE"), column(columns, "DONE"));
+    }
+
+    private String column(JsonNode columns, String category) {
+        return columns.valueStream().filter(column -> category.equals(column.path("category").asText()))
+                .findFirst().orElseThrow().path("id").asText();
+    }
+
+    private String releaseCard(Browser engineer, WeekFive fixture) throws Exception {
+        return "/cards/" + createdId(engineer, fixture.source() + "/columns/" + fixture.todo() + "/cards",
+                Map.of("title", "Release v2.4", "description", "", "priority", "NORMAL", "labelIds", List.of()));
+    }
+
+    private String newDraft(Browser engineer, WeekFive fixture, String title) throws Exception {
+        return createdId(engineer, fixture.source() + "/handoff-drafts", Map.of("routeId", fixture.route(),
+                "title", title, "brief", "Share the scoped QA report.", "deadline", "2030-01-04T17:00:00+05:30",
+                "timeZone", "Asia/Kolkata", "reason", "Release review"));
+    }
+
+    private String publishAndAgree(Browser engineer, Browser qa, String draft, String card, List<String> files) throws Exception {
+        Map<String, Object> body = new HashMap<>();
+        body.put("expectedVersion", version(engineer, "/handoff-drafts/" + draft));
+        body.put("attachmentIds", files);
+        if (card != null) body.put("cardId", card.substring("/cards/".length()));
+        String handoff = "/handoffs/" + draft;
+        assertThat(responseId(engineer.send("POST", handoff + "/publish", body, commandKey()), 200)).isEqualTo(draft);
+        assertThat(decide(qa, read(qa, handoff).path("pending").path("id").asText(), "accept")).isEqualTo(204);
+        return handoff;
+    }
+
+    private Map<String, Object> submission(Browser qa, String handoff, String description, String... ids) throws Exception {
+        return Map.of("description", description, "expectedVersion", version(qa, handoff), "attachmentIds", List.of(ids));
+    }
+
+    private Map<String, String> commandKey() {
+        return Map.of("Idempotency-Key", UUID.randomUUID().toString());
+    }
+
+    private String responseId(HttpResponse<String> response, int status) throws Exception {
+        assertThat(response.statusCode()).withFailMessage("HTTP %s: %s", response.statusCode(), response.body()).isEqualTo(status);
+        return json.readTree(response.body()).path("id").asText();
+    }
+
+    private int move(Browser browser, String card, String column) throws Exception {
+        return browser.send("POST", card + "/move", Map.of("columnId", column, "expectedVersion", version(browser, card))).statusCode();
+    }
+
+    private int countFor(String table, String handoff) {
+        return jdbc.sql("SELECT count(*) FROM " + table + " WHERE handoff_id = :id")
+                .param("id", UUID.fromString(handoff.substring(handoff.lastIndexOf('/') + 1))).query(Integer.class).single();
+    }
+
+    private boolean fileExists(String file) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM files WHERE id = :id)")
+                .param("id", UUID.fromString(file)).query(Boolean.class).single();
+    }
+
+    private void awaitDatabaseLock(String queryPattern) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            if (jdbc.sql("""
+                    SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'
+                        AND query LIKE :pattern)
+                    """).param("pattern", queryPattern).query(Boolean.class).single()) return;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("Expected a database lock for " + queryPattern);
+    }
+
+    private byte[] syntheticPdf(String label) {
+        return ("%PDF-1.4\n% Synthetic integration fixture: " + label + "\n%%EOF\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private String uploaded(Browser browser, String path, String name, byte[] bytes) throws Exception {
+        return responseId(browser.upload(path, name, "application/pdf", bytes, true), 201);
+    }
+
+    private record WeekFive(String source, String target, String route, String todo, String active, String done) {}
+
+    private void grant(Browser browser, String board, String email, String role) throws Exception {
+        assertThat(browser.send("POST", board + "/members", Map.of("email", email, "role", role)).statusCode()).isEqualTo(201);
+    }
+
+    private JsonNode read(Browser browser, String path) throws Exception {
+        var response = browser.get(path);
+        assertThat(response.statusCode()).withFailMessage("GET %s failed", path).isEqualTo(200);
+        return json.readTree(response.body());
+    }
+
+    private long version(Browser browser, String handoff) throws Exception {
+        return read(browser, handoff).path("version").asLong();
+    }
+
+    private int propose(Browser browser, String handoff, String deadline, long version) throws Exception {
+        return browser.send("POST", handoff + "/deadline-proposals", Map.of("deadline", deadline,
+                "timeZone", "Asia/Kolkata", "reason", "Review timing", "expectedVersion", version)).statusCode();
+    }
+
+    private int decide(Browser browser, String proposal, String decision) throws Exception {
+        return browser.send("POST", "/deadline-proposals/" + proposal + "/" + decision, null).statusCode();
+    }
+
+    private String createdId(Browser browser, String path, Map<String, ?> input) throws Exception {
+        var response = browser.send("POST", path, input);
+        assertThat(response.statusCode()).withFailMessage("POST %s did not create a resource", path).isEqualTo(201);
+        return json.readTree(response.body()).path("id").asText();
+    }
+
     private UUID workspace(String name) {
         return jdbc.sql("SELECT id FROM workspaces WHERE name = :name").param("name", name).query(UUID.class).single();
     }
@@ -237,9 +876,26 @@ class KanbanRuntimeTest {
             return client.send(request(path).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
         }
 
+        HttpResponse<String> upload(String path, String name, String type, byte[] bytes, boolean complete) throws Exception {
+            String boundary = "synthetic-" + UUID.randomUUID();
+            String header = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name
+                    + "\"\r\nContent-Type: " + type + "\r\n\r\n";
+            String end = complete ? "\r\n--" + boundary + "--\r\n" : "";
+            var publisher = HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(header),
+                    HttpRequest.BodyPublishers.ofByteArray(bytes), HttpRequest.BodyPublishers.ofString(end));
+            return client.send(csrfRequest(path).header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .POST(publisher).build(), HttpResponse.BodyHandlers.ofString());
+        }
+
         HttpResponse<String> send(String method, String path, Map<String, ?> body) throws Exception {
+            return send(method, path, body, Map.of());
+        }
+
+        HttpResponse<String> send(String method, String path, Map<String, ?> body, Map<String, String> headers) throws Exception {
             var publisher = body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body));
-            return client.send(csrfRequest(path).header("Content-Type", "application/json").method(method, publisher).build(),
+            var request = csrfRequest(path).header("Content-Type", "application/json").method(method, publisher);
+            headers.forEach(request::header);
+            return client.send(request.build(),
                     HttpResponse.BodyHandlers.ofString());
         }
 
@@ -300,10 +956,29 @@ class KanbanRuntimeTest {
         }
 
         @Bean
-        DynamicPropertyRegistrar testMail(GenericContainer<?> mailpit) {
+        DynamicPropertyRegistrar testMail(@Qualifier("mailpit") GenericContainer<?> mailpit) {
             return properties -> {
                 properties.add("spring.mail.host", mailpit::getHost);
                 properties.add("spring.mail.port", () -> mailpit.getMappedPort(1025));
+            };
+        }
+
+        @Bean
+        GenericContainer<?> storage() {
+            return new GenericContainer<>("rustfs/rustfs:1.0.0").withExposedPorts(9000)
+                    .withEnv("RUSTFS_ACCESS_KEY", "kanban-test")
+                    .withEnv("RUSTFS_SECRET_KEY", "kanban-test-storage")
+                    .withEnv("RUSTFS_ADDRESS", ":9000")
+                    .withCommand("/data").waitingFor(Wait.forHttp("/health").forPort(9000));
+        }
+
+        @Bean
+        DynamicPropertyRegistrar testStorage(@Qualifier("storage") GenericContainer<?> storage) {
+            return properties -> {
+                properties.add("KANBAN_STORAGE_ENDPOINT", () -> "http://" + storage.getHost() + ":" + storage.getMappedPort(9000));
+                properties.add("KANBAN_STORAGE_ACCESS_KEY", () -> "kanban-test");
+                properties.add("KANBAN_STORAGE_SECRET_KEY", () -> "kanban-test-storage");
+                properties.add("KANBAN_STORAGE_CREATE_BUCKET", () -> true);
             };
         }
     }

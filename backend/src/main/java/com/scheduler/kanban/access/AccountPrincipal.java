@@ -7,7 +7,7 @@ import java.util.UUID;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 
-final class AccountPrincipal extends User {
+public final class AccountPrincipal extends User {
 
     @Serial
     private static final long serialVersionUID = 1L;
@@ -21,7 +21,7 @@ final class AccountPrincipal extends User {
         this.sessionVersion = sessionVersion;
     }
 
-    UUID id() {
+    public UUID id() {
         return id;
     }
 

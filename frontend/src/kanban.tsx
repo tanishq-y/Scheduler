@@ -1,0 +1,233 @@
+import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { errorMessage, get, send } from './api';
+import { categories, priorityText, type Activity, type Card, type Column, type Snapshot } from './board-data';
+import { BoardHistory, HistoryAuthor } from './board-history';
+import { CardDetail } from './card-detail';
+import { ActionForm, field } from './forms';
+
+type BoardChoice = { id: string; title: string };
+
+export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handoffRevision }: {
+  boardId: string;
+  boards: BoardChoice[];
+  onDirectoryChange: () => void;
+  openHandoff: (id: string) => void;
+  handoffRevision: number;
+}) {
+  const path = '/boards/' + boardId;
+  const [filters, setFilters] = useState('');
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [revision, setRevision] = useState(0);
+  const [selected, setSelected] = useState('');
+  const [error, setError] = useState('');
+  const [history, setHistory] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const dragged = useRef('');
+  const pending = useRef(false);
+  const query = useRef('');
+  const requestCount = useRef(0);
+  query.current = path + '/kanban' + (filters ? '?' + filters : '');
+
+  async function load() {
+    const request = ++requestCount.current;
+    let result: Snapshot;
+    try {
+      result = await get<Snapshot>(query.current);
+    } catch (failure) {
+      if (request === requestCount.current) throw failure;
+      return;
+    }
+    if (request === requestCount.current) {
+      setSnapshot(result);
+      setRevision((value) => value + 1);
+    }
+  }
+
+  useEffect(() => {
+    setError('');
+    load().catch((failure: unknown) => setError(errorMessage(failure)));
+    return () => { requestCount.current++; };
+  }, [path, filters]);
+
+  if (!snapshot) return <p role={error ? 'alert' : 'status'}>{error || 'Loading board…'}</p>;
+
+  async function move(card: Card, columnId: string, beforeId: string | null) {
+    if (pending.current || !snapshot || beforeId === card.id) return;
+    pending.current = true;
+    setMoving(true);
+    setError('');
+    const saved = snapshot;
+    const cards = saved.cards.filter((entry) => entry.id !== card.id);
+    const visible = saved.cards.find((entry) => entry.id === card.id);
+    if (visible) {
+      const index = beforeId ? cards.findIndex((entry) => entry.id === beforeId) : -1;
+      cards.splice(index < 0 ? cards.length : index, 0, { ...visible, columnId });
+      setSnapshot({ ...saved, cards });
+    }
+    try {
+      await send('/cards/' + card.id + '/move', { columnId, beforeId, expectedVersion: card.version });
+    } catch (failure) {
+      setSnapshot(saved);
+      setError(errorMessage(failure));
+    } finally {
+      try {
+        await load();
+      } catch (failure) {
+        setSnapshot(saved);
+        setError(errorMessage(failure));
+      } finally {
+        pending.current = false;
+        setMoving(false);
+      }
+    }
+  }
+
+  function drop(event: DragEvent, column: Column, before: string | null) {
+    event.preventDefault();
+    event.stopPropagation();
+    const card = snapshot?.cards.find((entry) => entry.id === dragged.current);
+    dragged.current = '';
+    if (card) void move(card, column.id, before);
+  }
+
+  return <section className="panel kanban">
+    <div className="board-heading">
+      <h2>{snapshot.board.title}</h2>
+      <button type="button" className="text-button" onClick={() => { setError(''); void load().catch((failure) => setError(errorMessage(failure))); }}>Refresh board</button>
+    </div>
+    {error && <p role="alert" className="error">{error}</p>}
+    {moving && <p role="status" className="muted">Saving card position…</p>}
+    <ActionForm label="Apply filters" className="inline-form board-filter" action={async (data) => {
+      const params = new URLSearchParams();
+      for (const key of ['q', 'assignee', 'status', 'label', 'dueBefore']) {
+        const value = field(data, key).trim();
+        if (value) params.set(key, value);
+      }
+      setFilters(params.toString());
+    }}>
+      <label>Search titles<input name="q" type="search" maxLength={160} /></label>
+      <label>Assignee<select name="assignee"><option value="">Anyone</option>
+        {snapshot.assignees.map((user) => <option key={user.id} value={user.id}>{user.email}</option>)}
+      </select></label>
+      <label>Status<select name="status"><option value="">Any status</option>
+        {Object.entries(categories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select></label>
+      <label>Label<select name="label"><option value="">Any label</option>
+        {snapshot.labels.map((label) => <option key={label.id} value={label.id}>{label.name}</option>)}
+      </select></label>
+      <label>Due by<input name="dueBefore" type="date" /></label>
+      {filters && <button type="reset" className="text-button" onClick={() => setFilters('')}>Clear filters</button>}
+    </ActionForm>
+    <div className="kanban-columns">
+      {snapshot.columns.map((column) => <section className="kanban-column" key={column.id}
+        onDragOver={snapshot.canWrite ? (event) => { if (dragged.current) event.preventDefault(); } : undefined}
+        onDrop={snapshot.canWrite ? (event) => drop(event, column, null) : undefined}>
+        <div className="column-heading">
+          <h3>{column.title}</h3>
+          {column.title !== categories[column.category] && <span className="muted">{categories[column.category]}</span>}
+        </div>
+        {snapshot.cards.filter((card) => card.columnId === column.id).map((card) => <article className="kanban-card" key={card.id}
+          draggable={snapshot.canWrite && !moving}
+          onDragStart={(event) => {
+            dragged.current = card.id;
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', card.id);
+          }}
+          onDragEnd={() => { dragged.current = ''; }}
+          onDrop={snapshot.canWrite ? (event) => drop(event, column, card.id) : undefined}>
+          <button type="button" className="nav-button" onClick={() => setSelected(card.id)}>{card.title}</button>
+          <p className="muted">{priorityText(card.priority)}{card.dueDate ? ' · Due ' + card.dueDate : ''}</p>
+          {card.assigneeId && <p className="muted">{snapshot.assignees.find((user) => user.id === card.assigneeId)?.email ?? 'Previous assignee'}</p>}
+          {card.labelIds.length > 0 && <div className="card-tags">{snapshot.labels.filter((label) => card.labelIds.includes(label.id))
+            .map((label) => <span key={label.id}>{label.name}</span>)}</div>}
+        </article>)}
+        {snapshot.canWrite && <ActionForm label="Add card" resetOnSuccess action={async (data) => {
+          const card = await send<Card>(path + '/columns/' + column.id + '/cards', {
+            title: field(data, 'title'), description: '', priority: 'NORMAL', labelIds: [],
+          });
+          setSelected(card.id);
+          await load();
+        }}><label>Card title<input name="title" maxLength={160} required /></label></ActionForm>}
+        {snapshot.canManage && <ColumnSettings base={path} column={column} columns={snapshot.columns} refresh={load} />}
+      </section>)}
+    </div>
+    {selected && <CardDetail key={selected} id={selected} snapshot={snapshot} revision={revision + handoffRevision}
+      onClose={() => setSelected('')} onSave={load} move={move} moving={moving} openHandoff={openHandoff} />}
+    {snapshot.canManage && <BoardSettings path={path} snapshot={snapshot} boards={boards}
+      refresh={load} onDirectoryChange={onDirectoryChange} />}
+    <button type="button" className="text-button" aria-expanded={history} onClick={() => setHistory(!history)}>Board activity</button>
+    {history && <BoardHistory<Activity> path={path + '/activity'} version={revision} empty="No board activity yet." render={(entry) => <>
+      <p>{entry.summary}</p><HistoryAuthor name={entry.actor} at={entry.createdAt} />
+    </>} />}
+  </section>;
+}
+
+function ColumnSettings({ base, column, columns, refresh }: {
+  base: string;
+  column: Column;
+  columns: Column[];
+  refresh: () => Promise<void>;
+}) {
+  const path = base + '/columns/' + column.id;
+  const expectedVersion = column.version;
+  return <details className="column-settings">
+    <summary>Column settings</summary>
+    <ActionForm key={expectedVersion} label="Rename column" action={async (data) => {
+      await send(path, { title: field(data, 'title'), expectedVersion }, 'PATCH');
+      await refresh();
+    }}><label>Column name<input name="title" defaultValue={column.title} maxLength={120} required /></label></ActionForm>
+    <ActionForm label="Reorder column" action={async (data) => {
+      await send(path + '/reorder', { beforeId: field(data, 'before') || null, expectedVersion });
+      await refresh();
+    }}><OrderPicker input={columns.filter((item) => item.id !== column.id)} label="Place column before" /></ActionForm>
+    <ActionForm label="Archive column" action={async () => {
+      await send(path + '/archive', { expectedVersion });
+      await refresh();
+    }} />
+  </details>;
+}
+
+function BoardSettings({ path, snapshot, boards, refresh, onDirectoryChange }: {
+  path: string;
+  snapshot: Snapshot;
+  boards: BoardChoice[];
+  refresh: () => Promise<void>;
+  onDirectoryChange: () => void;
+}) {
+  const expectedVersion = snapshot.board.version;
+  return <details className="board-settings">
+    <summary>Board settings</summary>
+    <ActionForm key={expectedVersion} className="inline-form" label="Rename board" action={async (data) => {
+      await send(path, { title: field(data, 'title'), expectedVersion }, 'PATCH');
+      onDirectoryChange();
+      await refresh();
+    }}><label>Board name<input name="title" defaultValue={snapshot.board.title} maxLength={120} required /></label></ActionForm>
+    <ActionForm className="inline-form" label="Reorder board" action={async (data) => {
+      await send(path + '/reorder', { beforeId: field(data, 'before') || null, expectedVersion });
+      onDirectoryChange();
+      await refresh();
+    }}><OrderPicker input={boards.filter((board) => board.id !== snapshot.board.id)} label="Place board before" /></ActionForm>
+    <ActionForm className="inline-form" label="Add column" resetOnSuccess action={async (data) => {
+      await send(path + '/columns', { title: field(data, 'title'), category: field(data, 'category') });
+      await refresh();
+    }}>
+      <label>Column name<input name="title" maxLength={120} required /></label>
+      <label>Category<select name="category">{Object.entries(categories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+    </ActionForm>
+    <ActionForm className="inline-form" label="Add label" resetOnSuccess action={async (data) => {
+      await send(path + '/labels', { name: field(data, 'name') });
+      await refresh();
+    }}><label>Label name<input name="name" maxLength={50} required /></label></ActionForm>
+    <ActionForm className="inline-form" label="Archive board" action={async () => {
+      await send(path + '/archive', { expectedVersion });
+      onDirectoryChange();
+    }} />
+  </details>;
+}
+
+function OrderPicker({ input, label }: { input: BoardChoice[]; label: string }) {
+  return <label>{label}<select name="before">
+    <option value="">End of list</option>
+    {input.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+  </select></label>;
+}

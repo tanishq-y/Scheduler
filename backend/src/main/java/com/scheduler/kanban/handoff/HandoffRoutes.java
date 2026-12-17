@@ -1,0 +1,139 @@
+package com.scheduler.kanban.handoff;
+
+import static com.scheduler.kanban.api.ApiProblem.conflict;
+import static com.scheduler.kanban.api.ApiProblem.invalid;
+import static com.scheduler.kanban.api.ApiProblem.missing;
+
+import java.util.List;
+import java.util.UUID;
+
+import com.scheduler.kanban.access.AccessPolicy;
+import com.scheduler.kanban.handoff.HandoffModel.*;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+class HandoffRoutes {
+    private static final String ROUTE_FIELDS = "SELECT id, source_board_id, target_board_id, alias, coordinator_id, enabled, version FROM handoff_routes ";
+    static final String ELIGIBLE_MEMBERS = """
+            FROM board_memberships bm
+            JOIN boards b ON b.id = bm.board_id AND b.archived_at IS NULL
+            JOIN workspaces w ON w.id = b.workspace_id AND w.archived_at IS NULL
+            JOIN workspace_memberships wm ON wm.workspace_id = b.workspace_id AND wm.user_id = bm.user_id
+            JOIN users u ON u.id = bm.user_id
+            WHERE bm.board_id = :board AND bm.status = 'ACTIVE' AND bm.role IN ('ADMIN', 'MEMBER')
+                AND wm.status = 'ACTIVE' AND wm.role <> 'VIEWER' AND u.status = 'ACTIVE'
+            """;
+
+    private final JdbcClient jdbc;
+    private final AccessPolicy policy;
+
+    HandoffRoutes(JdbcClient jdbc, AccessPolicy policy) {
+        this.jdbc = jdbc;
+        this.policy = policy;
+    }
+
+    List<RouteAdmin> adminRoutes(UUID actor, UUID workspace) {
+        policy.workspaceAdmin(actor, workspace);
+        return jdbc.sql(ROUTE_FIELDS + "WHERE workspace_id = :workspace ORDER BY lower(alias), id")
+                .param("workspace", workspace).query(RouteAdmin.class).list();
+    }
+
+    List<RouteAlias> aliases(UUID actor, UUID board) {
+        policy.boardWriter(actor, board);
+        return jdbc.sql("""
+                SELECT r.id, r.alias FROM handoff_routes r
+                JOIN boards b ON b.id = r.target_board_id AND b.archived_at IS NULL
+                WHERE r.source_board_id = :board AND r.enabled ORDER BY lower(r.alias), r.id
+                """).param("board", board).query(RouteAlias.class).list();
+    }
+
+    List<Candidate> adminCandidates(UUID actor, UUID workspace, UUID board) {
+        policy.workspaceAdmin(actor, workspace);
+        if (!workspace.equals(policy.boardWorkspace(board))) throw missing();
+        return candidates(board);
+    }
+
+    List<Candidate> recoveryCandidates(UUID actor, UUID board) {
+        policy.boardAdmin(actor, board);
+        return candidates(board);
+    }
+
+    @Transactional
+    RouteAdmin create(UUID actor, UUID workspace, RouteInput input) {
+        policy.lockWorkspace(workspace);
+        policy.workspaceAdmin(actor, workspace);
+        if (input.sourceBoardId().equals(input.targetBoardId())
+                || !inWorkspace(workspace, input.sourceBoardId()) || !inWorkspace(workspace, input.targetBoardId())) {
+            throw invalid("INVALID_ROUTE", "Choose two different active boards in this workspace.");
+        }
+        requireCoordinator(input.targetBoardId(), input.coordinatorId());
+        return jdbc.sql("""
+                INSERT INTO handoff_routes (id, workspace_id, source_board_id, target_board_id, alias, coordinator_id)
+                VALUES (:id, :workspace, :source, :target, :alias, :coordinator)
+                ON CONFLICT DO NOTHING RETURNING id, source_board_id, target_board_id, alias, coordinator_id, enabled, version
+                """).param("id", UUID.randomUUID()).param("workspace", workspace).param("source", input.sourceBoardId())
+                .param("target", input.targetBoardId()).param("alias", input.alias().strip())
+                .param("coordinator", input.coordinatorId()).query(RouteAdmin.class).optional()
+                .orElseThrow(() -> conflict("ROUTE_EXISTS", "This source already has that alias or a route to the destination."));
+    }
+
+    @Transactional
+    RouteAdmin edit(UUID actor, UUID workspace, UUID route, RouteChange input) {
+        policy.lockWorkspace(workspace);
+        policy.workspaceAdmin(actor, workspace);
+        RouteAdmin current = jdbc.sql(ROUTE_FIELDS + "WHERE id = :route AND workspace_id = :workspace")
+                .param("route", route).param("workspace", workspace).query(RouteAdmin.class).optional().orElseThrow(() -> missing());
+        if (current.version() != input.expectedVersion()) {
+            throw conflict("STALE_VERSION", "The route changed. Reload routes and try again.");
+        }
+        if (input.enabled() || !current.coordinatorId().equals(input.coordinatorId())) {
+            requireCoordinator(current.targetBoardId(), input.coordinatorId());
+        }
+        if (input.enabled() && !inWorkspace(workspace, current.sourceBoardId())) {
+            throw conflict("ROUTE_UNAVAILABLE", "The source board must be active before the route can be enabled.");
+        }
+        String alias = input.alias().strip();
+        if (jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM handoff_routes WHERE source_board_id = :source
+                    AND id <> :route AND lower(alias) = lower(:alias))
+                """).param("source", current.sourceBoardId()).param("route", route).param("alias", alias)
+                .query(Boolean.class).single()) {
+            throw conflict("ROUTE_EXISTS", "This source already has a route with that alias.");
+        }
+        return jdbc.sql("""
+                UPDATE handoff_routes SET alias = :alias, coordinator_id = :coordinator, enabled = :enabled, version = version + 1
+                WHERE id = :route RETURNING id, source_board_id, target_board_id, alias, coordinator_id, enabled, version
+                """).param("alias", alias).param("coordinator", input.coordinatorId()).param("enabled", input.enabled())
+                .param("route", route).query(RouteAdmin.class).single();
+    }
+
+    RouteAdmin sourceRoute(UUID board, UUID route) {
+        return jdbc.sql(ROUTE_FIELDS + "WHERE id = :route AND source_board_id = :board")
+                .param("route", route).param("board", board).query(RouteAdmin.class).optional().orElseThrow(() -> missing());
+    }
+
+    boolean eligible(UUID board, UUID user) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 " + ELIGIBLE_MEMBERS + " AND u.id = :user)")
+                .param("board", board).param("user", user).query(Boolean.class).single();
+    }
+
+    private boolean inWorkspace(UUID workspace, UUID board) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM boards WHERE id = :board AND workspace_id = :workspace AND archived_at IS NULL)")
+                .param("board", board).param("workspace", workspace).query(Boolean.class).single();
+    }
+
+    private void requireCoordinator(UUID board, UUID user) {
+        if (!eligible(board, user)) {
+            throw invalid("INELIGIBLE_COORDINATOR", "Choose a receiving coordinator who can write on the destination board.");
+        }
+    }
+
+    private List<Candidate> candidates(UUID board) {
+        return jdbc.sql("SELECT u.id, u.email_normalized AS email " + ELIGIBLE_MEMBERS + " ORDER BY email")
+                .param("board", board).query(Candidate.class).list();
+    }
+}

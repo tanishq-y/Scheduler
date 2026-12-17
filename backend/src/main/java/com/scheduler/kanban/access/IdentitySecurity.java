@@ -13,6 +13,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -61,7 +62,8 @@ class IdentitySecurity {
 
     @Bean
     SecurityFilterChain security(HttpSecurity http, JdbcClient jdbc, UserDetailsService users,
-            PasswordEncoder passwords, ObjectMapper json) throws Exception {
+            PasswordEncoder passwords, ObjectMapper json,
+            @Value("${kanban.auth.sign-in-attempt-limit:20}") int signInAttemptLimit) throws Exception {
         var accounts = new DaoAuthenticationProvider(users);
         accounts.setPasswordEncoder(passwords);
 
@@ -91,7 +93,7 @@ class IdentitySecurity {
                                         "You do not have permission to do that.");
                             }
                         }))
-                .addFilterBefore(new AttemptLimit(json), UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new AttemptLimit(json, signInAttemptLimit), UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new SessionVersion(jdbc, json), AuthorizationFilter.class)
                 .build();
     }
@@ -102,12 +104,15 @@ class IdentitySecurity {
 
     private static final class AttemptLimit extends OncePerRequestFilter {
         private static final Duration WINDOW = Duration.ofMinutes(5);
+        private static final int LINK_LIMIT = 20;
         private final Cache<String, AtomicInteger> attempts = Caffeine.newBuilder()
                 .maximumSize(8192).expireAfterWrite(WINDOW).build();
         private final ObjectMapper json;
+        private final int signInLimit;
 
-        AttemptLimit(ObjectMapper json) {
+        AttemptLimit(ObjectMapper json, int signInLimit) {
             this.json = json;
+            this.signInLimit = signInLimit;
         }
 
         @Override
@@ -118,8 +123,10 @@ class IdentitySecurity {
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
                 throws ServletException, IOException {
-            String key = request.getRemoteAddr() + ":" + request.getServletPath();
-            if (attempts.get(key, ignored -> new AtomicInteger()).incrementAndGet() > 20) {
+            String path = request.getServletPath();
+            String key = request.getRemoteAddr() + ":" + path;
+            int limit = "/api/v1/session".equals(path) ? signInLimit : LINK_LIMIT;
+            if (attempts.get(key, ignored -> new AtomicInteger()).incrementAndGet() > limit) {
                 response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(WINDOW.toSeconds()));
                 ApiErrors.write(json, response, HttpStatus.TOO_MANY_REQUESTS, "TRY_LATER",
                         "Too many attempts. Wait a few minutes and try again.");

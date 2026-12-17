@@ -84,10 +84,59 @@ On Windows, use `npm.cmd` in PowerShell and `.\mvnw.cmd -B -f backend/pom.xml ve
 - For local development, set `KANBAN_PROFILE=demo` and `KANBAN_DEMO_PASSWORD` in `.env` before starting Compose. Choose a password of at least 12 characters. Sign in with `asha@example.test` for Engineering, `ravi@example.test` for QA, `meera@example.test` for read-only Engineering, `dev@example.test` for workspace administration, `nila@example.test` for ownership, or `ishan@example.test` for the independent workspace. Mailpit captures email locally. The demo seed applies once and preserves later membership changes.
 - To provision the first owner outside development, an operator can run the packaged application on an empty database with `SPRING_PROFILES_ACTIVE=bootstrap`, `KANBAN_BOOTSTRAP_EMAIL`, `KANBAN_BOOTSTRAP_PASSWORD`, `KANBAN_BOOTSTRAP_WORKSPACE`, and optionally `KANBAN_BOOTSTRAP_TIME_ZONE`. Remove the profile and provisioning credentials after startup. Provision subsequent accounts by invitation. HTTPS session cookies are secure by default. Local Compose permits HTTP cookies for the loopback development stack.
 
+## Week 3 · Kanban foundation
+
+| Status | Work |
+| --- | --- |
+| Implemented | Added Flyway V4 for board and column order, cards, board-scoped labels, comments, and activity. Existing boards receive the three starter columns and keep their memberships. |
+| Implemented | Added board and column settings, card details and archive, assignment to active members, title search and filters, and paginated comments and activity. The drag-and-drop and keyboard controls use the same move endpoint. |
+| Verified locally | Frontend type-check and production build passed. All six integration tests passed against temporary native PostgreSQL 17.12 and Mailpit, including the V3 upgrade, private-board and viewer access, archive rules, cross-board validation, concurrent moves, and history pagination. |
+| Verified in the browser | Created and assigned a card, posted a comment, moved the card by keyboard to **In progress**, then dragged it to **Done**. Checked the persisted move in the activity timeline and confirmed that title search filters and restores the card. |
+| Environment | Docker Desktop did not finish starting. Ran the same integration cases in a temporary copy wired to local PostgreSQL and Mailpit. The repository retains its usual Testcontainers setup. |
+
+### Try the board locally
+
+Start Compose with the demo profile described above and sign in as Asha. Open **Engineering**, add a card in **To do**, and open the card to set priority, assignee, due date, or labels. Add labels from **Board settings**. Drag the card to another column or choose a column and position in the **Move card** form. Use **Board activity** to see the recorded changes.
+
+## Week 4 · Private handoffs and deadlines
+
+| Status | Work |
+| --- | --- |
+| Implemented | Added Flyway V5, workspace-admin route setup, board-local drafts, explicit preview, and retry-safe publication. |
+| Implemented | Added the participant inbox, shared brief and messages, deadline proposals and decisions, cancellation, and board-admin recovery for their own side. |
+| Verified locally | Frontend type-check and production build passed. All seven integration tests passed against disposable native PostgreSQL and Mailpit, including private card isolation, publish replay, competing proposals and late acceptance, an inactive coordinator, revocation and reassignment, and cancellation. |
+| Verified in the browser | Configured the route as Dev, published as Asha, and opened the brief from Ravi’s QA inbox. Friday stayed agreed while Monday was pending. After Asha accepted, both sessions showed Monday. A shared message appeared in both views. |
+| Environment | Docker Desktop timed out. The integration suite used a temporary copy wired to native PostgreSQL and Mailpit. |
+
+### Try a private handoff locally
+
+1. Sign in as Dev and open **Manage handoff routes**. Set Engineering as the source, QA as the destination, and Ravi as the receiving coordinator. Give the source-facing route a clear alias such as **QA evidence**.
+2. Sign in as Asha, open Engineering, and use **Draft a handoff**. Save the explicitly shared brief, read **Shared preview**, and publish.
+3. Sign in separately as Ravi and open the request in **Handoff inbox**. Agree to Friday, then propose Monday. The inbox shows Friday as agreed while Monday awaits Asha’s decision. Use **Refresh handoffs** to pick up the other side’s changes.
+
+### Docker Compose verification · 17 December 2026
+
+- Upgraded Docker Desktop from 4.77.0 to 4.103.0 in place after backing up its WSL data disk. The new backend moved the stale `dockerInference` socket aside. Docker Engine 29.10.2 responded on both the initial start and a subsequent stop/start. [Docker issue](https://github.com/docker/desktop-feedback/issues/460)
+- Ran `docker compose --env-file .env.example --parallel 1 up --build --detach --wait` with the default local profile. The app served the built frontend and returned `UP` from its database-backed readiness endpoint. PostgreSQL applied Flyway V1–V5, RustFS passed its HTTP health check, and Mailpit answered on HTTP and SMTP.
+
+## Week 5 · Evidence, private files, and card requirements
+
+| Status | Work |
+| --- | --- |
+| Implemented | Flyway V6 adds scoped files, immutable delivery revisions, exact-revision acceptance, card gates, and a transactional approval outbox. |
+| Implemented | Card files stay under board access. A draft can copy selected PDF or PNG files into the shared preview. Published briefs and submitted evidence retain their attachment sets. Unattached uploads expire after 24 hours and are swept every 15 minutes. |
+| Implemented | A requester can ask for changes or approve the current revision. A card requires all of its gates to clear before it can enter an active or done column or be archived. Board admins can waive a cancelled requirement or atomically replace it with a published handoff. |
+| Verified in Docker | The regular Compose stack applied V6 to its Week 4 PostgreSQL volume and returned readiness `UP`. Frontend type checking and the production build passed. |
+| Verified with Testcontainers | All ten integration tests passed against PostgreSQL, RustFS, and Mailpit. Week 5 covers invalid and interrupted uploads, private downloads and explicit copies, expired staging, stale and duplicate decisions, approval versus resubmission, rollback, two required gates, cancellation recovery, and self-approval after reassignment. |
+| Verified in a Compose browser walkthrough | Engineering uploaded a private file and published a copy from the preview. QA downloaded the copy and submitted v1 and v2. A Viewer saw the local blocker count. Engineering’s move and stale v1 approval failed, then approval of v2 let the card move to In progress. |
+
+### Try evidence and a card requirement locally
+
+1. Start Compose with the demo profile described under Week 2. As Asha, create a To do card and upload a synthetic PDF or PNG in **Card attachments**.
+2. Draft a handoff on Engineering. From **Shared preview**, copy a selected attachment and choose the To do card as a requirement before publishing.
+3. As Ravi, accept the deadline and submit evidence. Add a second revision after submitting v1. As Asha, refresh the handoff and approve the current revision, then move the card. To review cancellation separately, open **Handoff requirements** as the local board admin and record a reason for a waiver or replacement.
+
 ## Next decisions by phase
 
-- **Week 3** Build the Kanban board, columns and cards, server-side moves and ordering, and the card detail experience using the Week 2 permission checks.
-- **Week 4** Specify who can counterpropose while awaiting the first date agreement, including after a decline. Implement publish idempotency alongside publish. Define the limited information a nonparticipant board admin needs to reassign a participant, and verify participants can post and read shared messages.
-- **Week 5** Verify private card attachments and explicitly shared copies. Add the approval outbox write and verify rollback alongside approval. Add file scopes, evidence revisions, and movement gates.
 - **Week 6** Implement notification dispatch and live refresh. Verify that revocation prevents new protected events and hides protected details when existing inbox entries are read.
 - **Weeks 7–8** Stage the release, verify restore and performance, and capture the demo once the earlier exit gates pass.

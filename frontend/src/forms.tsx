@@ -5,11 +5,12 @@ export function field(data: FormData, name: string) {
   return String(data.get(name) ?? '');
 }
 
-export function ActionForm({ children, label, action, className }: {
-  children: ReactNode;
+export function ActionForm({ children, label, action, className, resetOnSuccess }: {
+  children?: ReactNode;
   label: string;
   action: (data: FormData) => Promise<void | string>;
   className?: string;
+  resetOnSuccess?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
@@ -17,12 +18,14 @@ export function ActionForm({ children, label, action, className }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
     setBusy(true);
     setFailure('');
     setSuccess('');
     try {
       setSuccess((await action(data)) ?? '');
+      if (resetOnSuccess) form.reset();
     } catch (error) {
       setFailure(errorMessage(error));
     } finally {

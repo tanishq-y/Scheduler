@@ -46,9 +46,9 @@ Build the app in working slices. Each slice ends with a scenario you can run and
 ## Week 4. Publish private handoffs and agree to deadlines
 
 1. Add routes, handoff participants, handoffs, shared messages, deadline proposals, and the shared activity audience. Add route administration with public-facing aliases visible only to authorized source-board members.
-2. Implement draft and preview for the requester. On publish, validate the active route and receiving coordinator, snapshot the explicitly shared brief, create the initial pending deadline, and give QA access to the shared handoff. Use a text-only brief for this phase. Files and active card gates join the flow in week 5.
+2. Implement draft, preview, and retry-safe publish for the requester. Validate the active route and receiving coordinator, snapshot the text-only brief, create the initial pending deadline, and give QA access to the shared handoff. Files and active card gates join the flow in Week 5.
 3. Build the handoff inbox and details through separate DTOs for shared and local views. Show participant, pending proposal, agreed deadline, next actor, and shared history.
-4. Implement propose, accept, decline, counterpropose, participant reassignment, and cancellation. Run each command under the workspace transaction lock. Validate actor side, current proposal revision, and transition. Mark superseded proposals and keep an earlier agreed date until the replacement is accepted.
+4. Implement propose, accept, decline, counterpropose, participant reassignment, and cancellation. Run each command under the workspace transaction lock. Either side can propose before the first agreement and after a decline. Validate actor side, current proposal revision, and transition. Mark superseded proposals and keep an earlier agreed date until the replacement is accepted.
 5. Test the full Friday-to-Monday scenario. Add race tests for two proposals and a late acceptance, a publish retry, an inactive coordinator, and a participant removed while a handoff is open. Include a reassigned participant attempting to accept their own earlier proposal.
 6. Run a two-browser review of the shared payload and activity. The QA session should see the brief and decisions and stay unable to open Engineering’s local release card or comments.
 
@@ -66,9 +66,11 @@ Build the app in working slices. Each slice ends with a scenario you can run and
 
 **Exit gate.** Engineering fails to approve stale v1, approves current v2 once, and can then move the release card. A direct API call cannot move a blocked card. A failed approval leaves no partial unlock, and retries do not duplicate decisions.
 
+**Verification.** The Compose walkthrough and PostgreSQL integration suite exercised the exit gate. [Week 5 progress and results](java-kanban-progress.md#week-5--evidence-private-files-and-card-requirements)
+
 ## Week 6. Add live collaboration and durable notifications
 
-1. Add outbox writes to the board, handoff, decision, and membership actions that need live updates. Store resource and audience references, and keep private text outside event envelopes.
+1. Extend the Week 5 approval outbox to board, handoff, decision, and membership actions that need live updates. Store resource and audience references, and keep private text outside event envelopes.
 2. Build the worker that reads committed events and enqueues notifications for eligible accounts. Deduplicate inserts by recipient and event, and capture retry count and next attempt so work can resume after a restart.
 3. Add a same-origin Server-Sent Events endpoint with session and audience checks. Send lightweight refresh signals, check access before delivery, and periodically close expired sessions. Configure streaming and timeouts for the intended hosting path.
 4. Add the browser event client and inbox. Refresh the currently visible authorized resource, refetch on reconnect, and handle duplicate signals without repeating UI effects.
