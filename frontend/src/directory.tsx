@@ -1,0 +1,208 @@
+import { useEffect, useState } from 'react';
+import { errorMessage, get, send } from './api';
+import { ActionForm, field } from './forms';
+
+type WorkspaceRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
+type BoardRole = Exclude<WorkspaceRole, 'OWNER'>;
+type Workspace = { id: string; name: string; timeZone: string; role: WorkspaceRole };
+type Board = {
+  id: string; title: string; workspaceId: string; canRead: boolean; canManageMembers: boolean;
+};
+type Member = { userId: string; email: string; role: WorkspaceRole; status: 'ACTIVE' | 'SUSPENDED' };
+type BoardMember = Member & { workspaceRole: WorkspaceRole; workspaceActive: boolean };
+
+const boardRoles: BoardRole[] = ['MEMBER', 'VIEWER', 'ADMIN'];
+
+function display(value: string) {
+  return value[0] + value.slice(1).toLowerCase();
+}
+
+function useData<T>(path: string, version: number) {
+  const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
+  useEffect(() => {
+    let cancelled = false;
+    get<T>(path).then((data) => {
+      if (!cancelled) setResult({ path, data });
+    }).catch((error: unknown) => {
+      if (!cancelled) setResult({ path, error: errorMessage(error) });
+    });
+    return () => { cancelled = true; };
+  }, [path, version]);
+  return result?.path === path ? result : undefined;
+}
+
+export function Directory() {
+  const [selected, setSelected] = useState('');
+  const [version, setVersion] = useState(0);
+  const workspaces = useData<Workspace[]>('/workspaces', version);
+  const current = workspaces?.data?.find((workspace) => workspace.id === selected) ?? workspaces?.data?.[0];
+
+  return <div className="directory">
+    <aside className="sidebar">
+      <nav aria-label="Workspaces">
+        <h2>Workspaces</h2>
+        {workspaces?.data?.map((workspace) => <button key={workspace.id} className="nav-button"
+          aria-current={current?.id === workspace.id ? 'true' : undefined} onClick={() => setSelected(workspace.id)}>
+          {workspace.name}
+        </button>)}
+      </nav>
+    </aside>
+    <section className="workspace-content">
+      {workspaces?.error ? <p className="error" role="alert">{workspaces.error}</p>
+        : current ? <WorkspacePanel key={current.id} workspace={current} refresh={() => setVersion((value) => value + 1)} />
+        : workspaces?.data ? <><h1>Workspaces</h1><p>You have no active workspace memberships.</p></>
+        : <p role="status">Loading workspaces…</p>}
+    </section>
+  </div>;
+}
+
+function WorkspacePanel({ workspace, refresh }: { workspace: Workspace; refresh: () => void }) {
+  const [version, setVersion] = useState(0);
+  const [openBoard, setOpenBoard] = useState('');
+  const path = '/workspaces/' + workspace.id;
+  const boards = useData<Board[]>(path + '/boards', version);
+  const board = boards?.data?.find((entry) => entry.id === openBoard && entry.canRead);
+  const admin = workspace.role === 'OWNER' || workspace.role === 'ADMIN';
+  const refreshBoards = () => setVersion((value) => value + 1);
+
+  return <>
+    <h1>{workspace.name}</h1>
+    <p className="muted">{display(workspace.role)} · {workspace.timeZone}</p>
+    <section className="panel">
+      <h2>Boards</h2>
+      {boards?.error && <p className="error" role="alert">{boards.error}</p>}
+      {boards?.data?.length === 0 && <p>You have no boards in this workspace.</p>}
+      <ul className="board-list">
+        {boards?.data?.map((entry) => <li key={entry.id}>
+          {entry.canRead ? <button className="nav-button" onClick={() => setOpenBoard(entry.id)}>{entry.title}</button>
+            : <><strong>{entry.title}</strong><span className="muted">Admin metadata</span></>}
+        </li>)}
+      </ul>
+      {admin && <ActionForm className="inline-form" label="Create board" action={async (data) => {
+        const created = await send<Board>(path + '/boards', { title: field(data, 'title') });
+        refreshBoards();
+        setOpenBoard(created.id);
+      }}><label>Board name<input name="title" maxLength={120} required /></label></ActionForm>}
+    </section>
+    {board && <BoardPanel key={board.id} boardId={board.id} onChange={refreshBoards} />}
+    {admin && <WorkspaceMembers workspace={workspace} boards={boards?.data ?? []} onChange={() => {
+      refreshBoards();
+      refresh();
+    }} />}
+  </>;
+}
+
+function BoardPanel({ boardId, onChange }: { boardId: string; onChange: () => void }) {
+  const board = useData<Board>('/boards/' + boardId, 0);
+  if (board?.error) return <p className="error" role="alert">{board.error}</p>;
+  if (!board?.data) return <p role="status">Opening board…</p>;
+
+  return <section className="panel">
+    <h2>{board.data.title}</h2>
+    {board.data.canManageMembers && <BoardMembers board={board.data} onChange={onChange} />}
+  </section>;
+}
+
+function BoardMembers({ board, onChange }: { board: Board; onChange: () => void }) {
+  const [version, setVersion] = useState(0);
+  const path = '/boards/' + board.id + '/members';
+  const members = useData<BoardMember[]>(path, version);
+  const refresh = () => { setVersion((value) => value + 1); onChange(); };
+
+  return <div className="management">
+    <h3>Board members</h3>
+    {members?.error && <p className="error" role="alert">{members.error}</p>}
+    {members?.data?.map((member) => <MembershipEditor key={member.userId + member.role + member.status}
+      member={member} roles={boardRoles} path={path} refresh={refresh} />)}
+    <ActionForm className="inline-form" label="Grant board access" action={async (data) => {
+      await send(path, { email: field(data, 'email'), role: field(data, 'role') });
+      refresh();
+      return 'Board access granted.';
+    }}>
+      <label>Workspace member email<input name="email" type="email" maxLength={254} required /></label>
+      <Roles roles={boardRoles} />
+    </ActionForm>
+    <ActionForm className="inline-form" label="Email a board invitation" action={async (data) => {
+      await send('/workspaces/' + board.workspaceId + '/invitations', {
+        email: field(data, 'email'), boardId: board.id, boardRole: field(data, 'role'),
+      });
+      return 'Invitation sent.';
+    }}>
+      <label>Workspace member email<input name="email" type="email" maxLength={254} required /></label>
+      <Roles roles={boardRoles} />
+    </ActionForm>
+  </div>;
+}
+
+function WorkspaceMembers({ workspace, boards, onChange }: {
+  workspace: Workspace; boards: Board[]; onChange: () => void;
+}) {
+  const [version, setVersion] = useState(0);
+  const path = '/workspaces/' + workspace.id;
+  const members = useData<Member[]>(path + '/members', version);
+  const owner = workspace.role === 'OWNER';
+  const roles = owner ? boardRoles : boardRoles.filter((role) => role !== 'ADMIN');
+  const adminBoards = boards.filter((board) => board.canManageMembers);
+  const successors = members?.data?.filter((member) => member.role !== 'OWNER' && member.status === 'ACTIVE');
+  const refresh = () => { setVersion((value) => value + 1); onChange(); };
+
+  return <section className="panel management">
+    <h2>Workspace members</h2>
+    {members?.error && <p className="error" role="alert">{members.error}</p>}
+    {members?.data?.map((member) => member.role === 'OWNER' || (!owner && member.role === 'ADMIN')
+      ? <p key={member.userId}>{member.email} · {display(member.role)} · {display(member.status)}</p>
+      : <MembershipEditor key={member.userId + member.role + member.status} member={member}
+          roles={roles} path={path + '/members'} refresh={refresh} />)}
+    <ActionForm className="inline-form" label="Send workspace invitation" action={async (data) => {
+      const boardId = field(data, 'boardId');
+      await send(path + '/invitations', {
+        email: field(data, 'email'), workspaceRole: field(data, 'role'),
+        boardId: boardId || undefined, boardRole: boardId ? field(data, 'boardRole') : undefined,
+      });
+      return 'Invitation sent.';
+    }}>
+      <label>Email<input name="email" type="email" maxLength={254} required /></label>
+      <Roles roles={roles} label="Workspace role" />
+      {adminBoards.length > 0 && <>
+        <label>Include a board<select name="boardId"><option value="">No board</option>
+          {adminBoards.map((board) => <option key={board.id} value={board.id}>{board.title}</option>)}
+        </select></label>
+        <Roles name="boardRole" roles={boardRoles} label="Board role" />
+      </>}
+    </ActionForm>
+    {owner && !!successors?.length && <ActionForm className="inline-form" label="Transfer ownership" action={async (data) => {
+      await send(path + '/ownership-transfer', { userId: field(data, 'userId') });
+      refresh();
+      return 'Ownership transferred.';
+    }}>
+      <label>New owner<select name="userId" defaultValue="" required>
+        <option value="" disabled>Choose an active member</option>
+        {successors.map((member) => <option key={member.userId} value={member.userId}>{member.email}</option>)}
+      </select></label>
+    </ActionForm>}
+  </section>;
+}
+
+function Roles({ roles, value = 'MEMBER', name = 'role', label = 'Role' }: {
+  roles: BoardRole[]; value?: WorkspaceRole; name?: string; label?: string;
+}) {
+  return <label>{label}<select name={name} defaultValue={value}>
+    {roles.map((role) => <option key={role} value={role}>{display(role)}</option>)}
+  </select></label>;
+}
+
+function MembershipEditor({ member, roles, path, refresh }: {
+  member: Member; roles: BoardRole[]; path: string; refresh: () => void;
+}) {
+  return <ActionForm className="inline-form member-row" label="Save" action={async (data) => {
+    await send(path + '/' + member.userId, { role: field(data, 'role'), status: field(data, 'status') }, 'PATCH');
+    refresh();
+    return 'Membership updated.';
+  }}>
+    <p className="member-email">{member.email}</p>
+    <Roles roles={roles} value={member.role} />
+    <label>Status<select name="status" defaultValue={member.status}>
+      <option value="ACTIVE">Active</option><option value="SUSPENDED">Suspended</option>
+    </select></label>
+  </ActionForm>;
+}

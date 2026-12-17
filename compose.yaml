@@ -3,9 +3,14 @@ services:
     build: .
     environment:
       SERVER_ADDRESS: 0.0.0.0
+      SERVER_SERVLET_SESSION_COOKIE_SECURE: ${KANBAN_SECURE_COOKIES:-false}
       KANBAN_DB_URL: jdbc:postgresql://db:5432/kanban
       KANBAN_DB_USER: ${KANBAN_DB_USER:?Copy .env.example to .env first}
       KANBAN_DB_PASSWORD: ${KANBAN_DB_PASSWORD:?Copy .env.example to .env first}
+      KANBAN_SMTP_HOST: mail
+      KANBAN_PUBLIC_URL: ${KANBAN_PUBLIC_URL:-http://127.0.0.1:8080}
+      SPRING_PROFILES_ACTIVE: ${KANBAN_PROFILE:-default}
+      KANBAN_DEMO_PASSWORD: ${KANBAN_DEMO_PASSWORD:-}
     ports:
       - '127.0.0.1:8080:8080'
     depends_on:

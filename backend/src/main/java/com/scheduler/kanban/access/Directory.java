@@ -1,0 +1,213 @@
+package com.scheduler.kanban.access;
+
+import static com.scheduler.kanban.api.ApiProblem.conflict;
+import static com.scheduler.kanban.api.ApiProblem.forbidden;
+import static com.scheduler.kanban.api.ApiProblem.missing;
+
+import java.util.List;
+import java.util.UUID;
+
+import com.scheduler.kanban.access.AccessPolicy.BoardRole;
+import com.scheduler.kanban.access.AccessPolicy.MembershipStatus;
+import com.scheduler.kanban.access.AccessPolicy.WorkspaceRole;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+class Directory {
+
+    private final JdbcClient jdbc;
+    private final AccessPolicy policy;
+
+    Directory(JdbcClient jdbc, AccessPolicy policy) {
+        this.jdbc = jdbc;
+        this.policy = policy;
+    }
+
+    List<WorkspaceView> workspaces(UUID actor) {
+        return jdbc.sql("""
+                SELECT w.id, w.name, w.time_zone, wm.role FROM workspaces w
+                JOIN workspace_memberships wm ON wm.workspace_id = w.id
+                JOIN users u ON u.id = wm.user_id AND u.status = 'ACTIVE'
+                WHERE wm.user_id = :actor AND wm.status = 'ACTIVE' AND w.archived_at IS NULL
+                ORDER BY w.name, w.id
+                """).param("actor", actor).query(WorkspaceView.class).list();
+    }
+
+    List<BoardView> boards(UUID actor, UUID workspace) {
+        WorkspaceRole role = policy.workspace(actor, workspace);
+        return jdbc.sql("""
+                SELECT b.id, b.title, b.workspace_id, bm.user_id IS NOT NULL AS can_read,
+                    COALESCE(bm.role = 'ADMIN' AND :mayWrite, false) AS can_manage_members
+                FROM boards b
+                LEFT JOIN board_memberships bm ON bm.board_id = b.id
+                    AND bm.user_id = :actor AND bm.status = 'ACTIVE'
+                WHERE b.workspace_id = :workspace AND b.archived_at IS NULL
+                    AND (:canSeeMetadata OR bm.user_id IS NOT NULL)
+                ORDER BY b.title, b.id
+                """).param("actor", actor).param("workspace", workspace)
+                .param("mayWrite", role != WorkspaceRole.VIEWER).param("canSeeMetadata", role.managesWorkspace())
+                .query(BoardView.class).list();
+    }
+
+    BoardView board(UUID actor, UUID board) {
+        AccessPolicy.BoardAccess access = policy.board(actor, board);
+        return jdbc.sql("SELECT title FROM boards WHERE id = :board").param("board", board)
+                .query(String.class).optional()
+                .map(title -> new BoardView(board, title, access.workspaceId(), true, access.managesBoard()))
+                .orElseThrow(() -> missing());
+    }
+
+    @Transactional
+    BoardView createBoard(UUID actor, UUID workspace, String title) {
+        policy.lockWorkspace(workspace);
+        policy.workspaceAdmin(actor, workspace);
+        UUID board = UUID.randomUUID();
+        jdbc.sql("INSERT INTO boards (id, workspace_id, title) VALUES (:board, :workspace, :title)")
+                .param("board", board).param("workspace", workspace).param("title", title).update();
+        addBoardGrant(workspace, board, actor, BoardRole.ADMIN);
+        return new BoardView(board, title, workspace, true, true);
+    }
+
+    List<WorkspaceMember> workspaceMembers(UUID actor, UUID workspace) {
+        policy.workspaceAdmin(actor, workspace);
+        return jdbc.sql("""
+                SELECT u.id AS user_id, u.email_normalized AS email, wm.role, wm.status
+                FROM workspace_memberships wm JOIN users u ON u.id = wm.user_id
+                WHERE wm.workspace_id = :workspace ORDER BY u.email_normalized
+                """).param("workspace", workspace).query(WorkspaceMember.class).list();
+    }
+
+    List<BoardMember> boardMembers(UUID actor, UUID board) {
+        policy.boardAdmin(actor, board);
+        return jdbc.sql("""
+                SELECT u.id AS user_id, u.email_normalized AS email, bm.role, bm.status,
+                    wm.status = 'ACTIVE' AND u.status = 'ACTIVE' AS workspace_active,
+                    wm.role AS workspace_role
+                FROM board_memberships bm JOIN users u ON u.id = bm.user_id
+                JOIN workspace_memberships wm ON wm.workspace_id = bm.workspace_id AND wm.user_id = bm.user_id
+                WHERE bm.board_id = :board ORDER BY u.email_normalized
+                """).param("board", board).query(BoardMember.class).list();
+    }
+
+    @Transactional
+    void changeWorkspaceMember(UUID actor, UUID workspace, UUID member, WorkspaceRole role, MembershipStatus status) {
+        policy.lockWorkspace(workspace);
+        WorkspaceRole actorRole = policy.workspaceAdmin(actor, workspace);
+        WorkspaceRole current = jdbc.sql("""
+                SELECT role FROM workspace_memberships WHERE workspace_id = :workspace AND user_id = :member
+                """).param("workspace", workspace).param("member", member).query(WorkspaceRole.class)
+                .optional().orElseThrow(() -> missing());
+        if (current == WorkspaceRole.OWNER || role == WorkspaceRole.OWNER
+                || (actorRole != WorkspaceRole.OWNER && (current == WorkspaceRole.ADMIN || role == WorkspaceRole.ADMIN))) {
+            throw forbidden();
+        }
+        if (status == MembershipStatus.SUSPENDED || role == WorkspaceRole.VIEWER) {
+            preserveBoardAdmins(workspace, null, member);
+        }
+        updateWorkspaceMembership(workspace, member, role, status);
+    }
+
+    @Transactional
+    void transferOwnership(UUID actor, UUID workspace, UUID successor) {
+        policy.lockWorkspace(workspace);
+        if (policy.workspace(actor, workspace) != WorkspaceRole.OWNER) {
+            throw forbidden();
+        }
+        if (actor.equals(successor)) {
+            throw conflict("ALREADY_OWNER", "Choose another active workspace member.");
+        }
+        policy.workspace(successor, workspace);
+        updateWorkspaceMembership(workspace, actor, WorkspaceRole.ADMIN, MembershipStatus.ACTIVE);
+        updateWorkspaceMembership(workspace, successor, WorkspaceRole.OWNER, MembershipStatus.ACTIVE);
+    }
+
+    @Transactional
+    void grantBoardMembership(UUID actor, UUID board, String email, BoardRole role) {
+        UUID workspace = policy.boardWorkspace(board);
+        policy.lockWorkspace(workspace);
+        policy.boardAdmin(actor, board);
+        UUID member = activeWorkspaceMember(workspace, email);
+        if (addBoardGrant(workspace, board, member, role) == 0) {
+            throw conflict("MEMBERSHIP_EXISTS", "This person already has a board membership. Update the existing membership.");
+        }
+    }
+
+    @Transactional
+    void changeBoardMember(UUID actor, UUID board, UUID member, BoardRole role, MembershipStatus status) {
+        UUID workspace = policy.boardWorkspace(board);
+        policy.lockWorkspace(workspace);
+        policy.boardAdmin(actor, board);
+        if (status == MembershipStatus.SUSPENDED || role != BoardRole.ADMIN) {
+            preserveBoardAdmins(workspace, board, member);
+        }
+        int changed = jdbc.sql("""
+                UPDATE board_memberships SET role = :role, status = :status
+                WHERE board_id = :board AND user_id = :member
+                """).param("role", role.name()).param("status", status.name())
+                .param("board", board).param("member", member).update();
+        if (changed == 0) {
+            throw missing();
+        }
+    }
+
+    UUID activeWorkspaceMember(UUID workspace, String email) {
+        return jdbc.sql("""
+                SELECT u.id FROM users u JOIN workspace_memberships wm ON wm.user_id = u.id
+                WHERE u.email_normalized = :email AND u.status = 'ACTIVE'
+                    AND wm.workspace_id = :workspace AND wm.status = 'ACTIVE'
+                """).param("email", email).param("workspace", workspace).query(UUID.class)
+                .optional().orElseThrow(() -> missing());
+    }
+
+    int addBoardGrant(UUID workspace, UUID board, UUID member, BoardRole role) {
+        return jdbc.sql("""
+                INSERT INTO board_memberships (workspace_id, board_id, user_id, role)
+                VALUES (:workspace, :board, :member, :role) ON CONFLICT DO NOTHING
+                """).param("workspace", workspace).param("board", board)
+                .param("member", member).param("role", role.name()).update();
+    }
+
+    private void updateWorkspaceMembership(UUID workspace, UUID member, WorkspaceRole role, MembershipStatus status) {
+        jdbc.sql("""
+                UPDATE workspace_memberships SET role = :role, status = :status
+                WHERE workspace_id = :workspace AND user_id = :member
+                """).param("workspace", workspace).param("member", member)
+                .param("role", role.name()).param("status", status.name()).update();
+    }
+
+    private void preserveBoardAdmins(UUID workspace, UUID board, UUID member) {
+        boolean orphaned = jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM boards b JOIN board_memberships bm ON bm.board_id = b.id
+                    JOIN workspace_memberships wm ON wm.workspace_id = b.workspace_id AND wm.user_id = bm.user_id
+                    JOIN users current_admin ON current_admin.id = bm.user_id AND current_admin.status = 'ACTIVE'
+                    WHERE b.workspace_id = :workspace AND b.archived_at IS NULL
+                        AND (CAST(:board AS uuid) IS NULL OR b.id = :board)
+                        AND bm.user_id = :member AND bm.role = 'ADMIN' AND bm.status = 'ACTIVE'
+                        AND wm.status = 'ACTIVE' AND wm.role <> 'VIEWER'
+                        AND NOT EXISTS (
+                            SELECT 1 FROM board_memberships other
+                            JOIN workspace_memberships ow ON ow.workspace_id = b.workspace_id AND ow.user_id = other.user_id
+                            JOIN users successor ON successor.id = other.user_id AND successor.status = 'ACTIVE'
+                            WHERE other.board_id = b.id AND other.user_id <> :member
+                                AND other.role = 'ADMIN' AND other.status = 'ACTIVE'
+                                AND ow.status = 'ACTIVE' AND ow.role <> 'VIEWER'
+                        )
+                )
+                """).param("workspace", workspace).param("board", board).param("member", member)
+                .query(Boolean.class).single();
+        if (orphaned) {
+            throw conflict("LAST_BOARD_ADMIN", "Appoint another eligible board admin before changing this membership.");
+        }
+    }
+
+    record WorkspaceView(UUID id, String name, String timeZone, WorkspaceRole role) {}
+    record BoardView(UUID id, String title, UUID workspaceId, boolean canRead, boolean canManageMembers) {}
+    record WorkspaceMember(UUID userId, String email, WorkspaceRole role, MembershipStatus status) {}
+    record BoardMember(UUID userId, String email, BoardRole role, MembershipStatus status,
+            boolean workspaceActive, WorkspaceRole workspaceRole) {}
+}
