@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { errorMessage, get, send } from './api';
+import { ApiError, errorMessage, get, send } from './api';
 import { categories, priorityText, type Activity, type Card, type Column, type Snapshot } from './board-data';
 import { BoardHistory, HistoryAuthor } from './board-history';
 import { CardDetail } from './card-detail';
 import { ActionForm, field } from './forms';
+import { useLiveVersion } from './live-updates';
 
 type BoardChoice = { id: string; title: string };
+
+function accessLost(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404].includes(error.status);
+}
 
 export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handoffRevision }: {
   boardId: string;
@@ -15,6 +20,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
   handoffRevision: number;
 }) {
   const path = '/boards/' + boardId;
+  const live = useLiveVersion();
   const [filters, setFilters] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [revision, setRevision] = useState(0);
@@ -34,7 +40,10 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
     try {
       result = await get<Snapshot>(query.current);
     } catch (failure) {
-      if (request === requestCount.current) throw failure;
+      if (request === requestCount.current) {
+        if (accessLost(failure)) setSnapshot(undefined);
+        throw failure;
+      }
       return;
     }
     if (request === requestCount.current) {
@@ -47,7 +56,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
     setError('');
     load().catch((failure: unknown) => setError(errorMessage(failure)));
     return () => { requestCount.current++; };
-  }, [path, filters]);
+  }, [path, filters, live]);
 
   if (!snapshot) return <p role={error ? 'alert' : 'status'}>{error || 'Loading board…'}</p>;
 
@@ -67,13 +76,13 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
     try {
       await send('/cards/' + card.id + '/move', { columnId, beforeId, expectedVersion: card.version });
     } catch (failure) {
-      setSnapshot(saved);
+      setSnapshot(accessLost(failure) ? undefined : saved);
       setError(errorMessage(failure));
     } finally {
       try {
         await load();
       } catch (failure) {
-        setSnapshot(saved);
+        setSnapshot(accessLost(failure) ? undefined : saved);
         setError(errorMessage(failure));
       } finally {
         pending.current = false;

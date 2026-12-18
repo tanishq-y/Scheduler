@@ -136,7 +136,23 @@ Start Compose with the demo profile described above and sign in as Asha. Open **
 2. Draft a handoff on Engineering. From **Shared preview**, copy a selected attachment and choose the To do card as a requirement before publishing.
 3. As Ravi, accept the deadline and submit evidence. Add a second revision after submitting v1. As Asha, refresh the handoff and approve the current revision, then move the card. To review cancellation separately, open **Handoff requirements** as the local board admin and record a reason for a waiver or replacement.
 
+## Week 6 · Live collaboration and durable notifications
+
+| Status | Work |
+| --- | --- |
+| Implemented | Flyway V7 extends the approval outbox to board and card edits, shared handoff changes, decisions, and membership changes. PostgreSQL leases pending work, persists retry timing, and inserts one receipt per account and event. |
+| Implemented | The inbox supports cursor pagination, unread counts, and read state. A current permission check controls listings and acknowledgements. An access change can give an affected account a generic refresh signal without exposing the protected resource. |
+| Implemented | The same-origin stream sends refresh signals and checks session validity and current audience access before delivery. The frontend deduplicates events and reloads open views after reconnecting. Shared history renders each event’s details once. |
+| Verified with Testcontainers | All 12 Maven integration tests passed. Coverage includes after-commit delivery, a forced delivery failure and retry, duplicate prevention and read-state preservation, cross-board isolation, participant revocation, and logout of an active stream. |
+| Verified with Docker Compose | The regular stack upgraded its Week 5 PostgreSQL volume to Flyway V7. The app returned readiness `UP`, and RustFS and Mailpit responded on their local ports. |
+| Verified in separate Compose browser sessions | Engineering and QA saw handoff updates without a manual refresh. Inbox navigation and marking read worked. After a restart, QA recovered an interrupted history view and received exactly one inbox entry for each of two queued events. Revoking QA access hid existing protected entries and prevented a new handoff event from reaching QA. |
+
+### Try live updates locally
+
+Start Compose with the demo profile described under Week 2. Open a published handoff as Asha and Ravi in separate browser profiles. Post a shared message or decide a pending deadline. The open handoff and **Notifications** panel update in both profiles. Open a notification to revisit its board or handoff, and use **Mark read** to clear it from the unread count.
+
+The dispatcher runs by default. For an isolated restart check, start the app with `KANBAN_NOTIFICATIONS_ENABLED=false`, commit a message, then recreate the app with the dispatcher enabled. Use the same PostgreSQL volume for both runs. Browser sessions reconnect and fetch their current authorized views.
+
 ## Next decisions by phase
 
-- **Week 6** Implement notification dispatch and live refresh. Verify that revocation prevents new protected events and hides protected details when existing inbox entries are read.
 - **Weeks 7–8** Stage the release, verify restore and performance, and capture the demo once the earlier exit gates pass.

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { errorMessage, get } from './api';
+import { useLiveVersion } from './live-updates';
 
 export function useData<T>(path: string | null, version: number) {
+  const live = useLiveVersion();
   const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
   useEffect(() => {
     if (!path) return;
@@ -12,6 +14,6 @@ export function useData<T>(path: string | null, version: number) {
       if (!cancelled) setResult({ path, error: errorMessage(error) });
     });
     return () => { cancelled = true; };
-  }, [path, version]);
+  }, [path, version, live]);
   return result?.path === path ? result : undefined;
 }

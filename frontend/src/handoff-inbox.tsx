@@ -125,6 +125,5 @@ function HistoryEvent({ event }: { event: Event }) {
     {event.reason && <p className="shared-brief">{event.reason}</p>}
     {event.deliveryRevision && <p>Evidence revision {event.deliveryRevision}</p>}
     {event.details && <p className="shared-brief">{event.details}</p>}
-    {event.details && <p className="shared-brief">{event.details}</p>}
   </>;
 }

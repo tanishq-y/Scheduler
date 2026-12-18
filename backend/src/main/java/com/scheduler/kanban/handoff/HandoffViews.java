@@ -58,13 +58,8 @@ class HandoffViews {
         policy.workspace(actor, workspace);
         List<InboxItem> rows = cursor(jdbc.sql("""
                 SELECT h.id, h.title, h.status, p.side AS your_side, h.updated_at
-                FROM handoffs h JOIN handoff_participants p ON p.handoff_id = h.id
-                JOIN boards b ON b.id = p.board_id AND b.archived_at IS NULL
-                JOIN board_memberships bm ON bm.board_id = p.board_id AND bm.user_id = p.user_id
-                JOIN workspace_memberships wm ON wm.workspace_id = h.workspace_id AND wm.user_id = p.user_id
-                WHERE h.workspace_id = :workspace AND p.user_id = :actor AND h.status <> 'DRAFT'
-                    AND bm.status = 'ACTIVE' AND bm.role IN ('ADMIN', 'MEMBER')
-                    AND wm.status = 'ACTIVE' AND wm.role <> 'VIEWER'
+                FROM handoffs h JOIN active_handoff_participants p ON p.handoff_id = h.id
+                WHERE h.workspace_id = :workspace AND p.user_id = :actor
                     AND (CAST(:beforeAt AS timestamptz) IS NULL OR (h.updated_at, h.id) < (:beforeAt, :beforeId))
                 ORDER BY h.updated_at DESC, h.id DESC LIMIT :limit
                 """), cursor).param("workspace", workspace).param("actor", actor).query(InboxItem.class).list();

@@ -13,6 +13,7 @@ import java.util.UUID;
 import com.scheduler.kanban.access.AccessPolicy;
 import com.scheduler.kanban.handoff.HandoffAccess.Row;
 import com.scheduler.kanban.handoff.HandoffModel.*;
+import com.scheduler.kanban.notification.Outbox;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,9 +29,10 @@ class HandoffWorkflow {
     private final HandoffCommands commands;
     private final Attachments files;
     private final CardGates gates;
+    private final Outbox outbox;
 
     HandoffWorkflow(JdbcClient jdbc, AccessPolicy policy, HandoffAccess access, HandoffRoutes routes, HandoffViews views,
-            HandoffCommands commands, Attachments files, CardGates gates) {
+            HandoffCommands commands, Attachments files, CardGates gates, Outbox outbox) {
         this.jdbc = jdbc;
         this.policy = policy;
         this.access = access;
@@ -39,6 +41,7 @@ class HandoffWorkflow {
         this.commands = commands;
         this.files = files;
         this.gates = gates;
+        this.outbox = outbox;
     }
 
     Draft createDraft(UUID actor, UUID board, DraftInput input) {
@@ -102,6 +105,7 @@ class HandoffWorkflow {
                     updated_at = clock_timestamp(), version = version + 1 WHERE id = :id
                 """).param("id", id).update();
         event(id, actor, "PUBLISHED", proposal, null);
+        outbox.handoff(actor, id, id, "HANDOFF_PUBLISHED", handoff.version() + 1);
         commands.record(handoff, actor, "HANDOFF_PUBLISH", key, fingerprint, id);
         return new Published(id);
     }
@@ -117,6 +121,7 @@ class HandoffWorkflow {
         UUID proposal = newProposal(id, side, actor, input.deadline(), input.timeZone(), input.reason().strip());
         touch(id);
         event(id, actor, "DEADLINE_PROPOSED", proposal, null);
+        outbox.handoff(actor, id, proposal, "DEADLINE_PROPOSED", handoff.version() + 1);
     }
 
     void resolve(UUID actor, UUID proposal, boolean accept) {
@@ -144,7 +149,9 @@ class HandoffWorkflow {
         } else {
             touch(id);
         }
-        event(id, actor, accept ? "DEADLINE_ACCEPTED" : "DEADLINE_DECLINED", proposal, null);
+        String action = accept ? "DEADLINE_ACCEPTED" : "DEADLINE_DECLINED";
+        event(id, actor, action, proposal, null);
+        outbox.handoff(actor, id, proposal, action, handoff.version() + 1);
     }
 
     void cancel(UUID actor, UUID id, Cancellation input) {
@@ -158,15 +165,19 @@ class HandoffWorkflow {
                     updated_at = clock_timestamp(), version = version + 1 WHERE id = :id
                 """).param("id", id).update();
         event(id, actor, "CANCELLED", pending.orElse(null), input.reason().strip());
+        outbox.handoff(actor, id, id, "HANDOFF_CANCELLED", handoff.version() + 1);
+        outbox.gatedCards(actor, id);
     }
 
     void message(UUID actor, UUID id, MessageInput input) {
         Row handoff = access.lock(id);
         access.sharedSide(actor, handoff);
         access.requireOpen(handoff);
+        UUID message = UUID.randomUUID();
         jdbc.sql("INSERT INTO handoff_messages (id, handoff_id, actor_id, body) VALUES (:id, :handoff, :actor, :body)")
-                .param("id", UUID.randomUUID()).param("handoff", id).param("actor", actor).param("body", input.body().strip()).update();
+                .param("id", message).param("handoff", id).param("actor", actor).param("body", input.body().strip()).update();
         jdbc.sql("UPDATE handoffs SET updated_at = clock_timestamp() WHERE id = :id").param("id", id).update();
+        outbox.handoff(actor, id, message, "MESSAGE_POSTED", null);
     }
 
     void reassign(UUID actor, UUID board, UUID id, Reassignment input) {
@@ -193,6 +204,8 @@ class HandoffWorkflow {
                 """).param("id", UUID.randomUUID()).param("handoff", id).param("actor", actor)
                 .param("details", (side == Side.REQUESTER ? "Requester" : "Fulfiller") + " changed from " + previous.email() + " to " + email)
                 .param("previous", previous.id()).param("replacement", input.userId()).update();
+        outbox.accountAccess(actor, previous.id());
+        outbox.handoff(actor, id, id, "PARTICIPANT_REASSIGNED", handoff.version() + 1);
     }
 
     private void addParticipant(Row handoff, Side side, UUID user) {

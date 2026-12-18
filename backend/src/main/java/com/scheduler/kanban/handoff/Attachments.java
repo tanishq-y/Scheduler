@@ -21,6 +21,7 @@ import com.scheduler.kanban.access.AccessPolicy;
 import com.scheduler.kanban.handoff.HandoffAccess.Row;
 import com.scheduler.kanban.handoff.HandoffModel.Side;
 import com.scheduler.kanban.handoff.HandoffModel.Status;
+import com.scheduler.kanban.notification.Outbox;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -41,15 +42,17 @@ class Attachments {
     private final AccessPolicy policy;
     private final HandoffAccess access;
     private final PrivateObjects objects;
+    private final Outbox outbox;
     private final TransactionTemplate write;
     private final TransactionTemplate read;
 
     Attachments(JdbcClient jdbc, AccessPolicy policy, HandoffAccess access, PrivateObjects objects,
-            PlatformTransactionManager transactions) {
+            Outbox outbox, PlatformTransactionManager transactions) {
         this.jdbc = jdbc;
         this.policy = policy;
         this.access = access;
         this.objects = objects;
+        this.outbox = outbox;
         this.write = new TransactionTemplate(transactions);
         this.read = new TransactionTemplate(transactions);
         this.read.setReadOnly(true);
@@ -241,6 +244,9 @@ class Attachments {
                     """).param("state", file.kind() == Kind.CARD ? "ATTACHED" : "STAGED").param("id", file.id()).update();
             if (changed != 1) throw conflict("UPLOAD_EXPIRED", "Upload this file again.");
             if (file.kind() == Kind.BRIEF) touchDraft(file.handoffId());
+            if (file.kind() == Kind.CARD) {
+                outbox.board(file.uploaderId(), policy.cardBoard(file.cardId()), file.cardId(), "CARD_ATTACHMENT_ADDED");
+            }
             return file.summary();
         });
     }

@@ -32,7 +32,10 @@ export function CardDetail({ id, snapshot, revision, onClose, onSave, move, movi
         setError('');
       }
     }).catch((failure: unknown) => {
-      if (current) setError(errorMessage(failure));
+      if (current) {
+        setCard(undefined);
+        setError(errorMessage(failure));
+      }
     });
     return () => { current = false; };
   }, [path, revision, refresh]);

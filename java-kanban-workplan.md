@@ -78,6 +78,8 @@ Build the app in working slices. Each slice ends with a scenario you can run and
 
 **Exit gate.** Engineering and QA see handoff updates from separate browsers. Refresh reconstructs current state after a disconnect. Notification delivery resumes after restart and account revocation prevents further protected updates.
 
+**Verification.** The Docker Compose walkthrough passed the exit gate, including history recovery, one receipt per queued event after restart, and participant revocation while connected. [Week 6 progress and results](java-kanban-progress.md#week-6--live-collaboration-and-durable-notifications)
+
 ## Week 7. Verify release behavior and deploy
 
 1. Build the release test matrix. Run unit tests for state transitions, PostgreSQL integration tests for transactions and constraints, and browser tests for the cross-board workflow and access checks.

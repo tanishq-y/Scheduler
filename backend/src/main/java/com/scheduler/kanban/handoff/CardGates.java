@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.scheduler.kanban.access.AccessPolicy;
+import com.scheduler.kanban.board.BoardActivity;
 import com.scheduler.kanban.handoff.HandoffAccess.Row;
 import com.scheduler.kanban.handoff.HandoffModel.Side;
 import com.scheduler.kanban.handoff.HandoffModel.Status;
@@ -22,11 +23,13 @@ public class CardGates {
     private final JdbcClient jdbc;
     private final AccessPolicy policy;
     private final HandoffAccess access;
+    private final BoardActivity activity;
 
-    CardGates(JdbcClient jdbc, AccessPolicy policy, HandoffAccess access) {
+    CardGates(JdbcClient jdbc, AccessPolicy policy, HandoffAccess access, BoardActivity activity) {
         this.jdbc = jdbc;
         this.policy = policy;
         this.access = access;
+        this.activity = activity;
     }
 
     public void requireClear(UUID card) {
@@ -132,11 +135,7 @@ public class CardGates {
     }
 
     private void audit(UUID actor, UUID card, UUID board, String action, String summary) {
-        jdbc.sql("""
-                INSERT INTO board_activity (id, board_id, card_id, actor_id, action, summary)
-                VALUES (:id, :board, :card, :actor, :action, :summary)
-                """).param("id", UUID.randomUUID()).param("board", board).param("card", card).param("actor", actor)
-                .param("action", action).param("summary", summary).update();
+        activity.record(actor, board, card, action, summary);
     }
 
     record GateList(int blockingCount, List<Gate> gates) {}

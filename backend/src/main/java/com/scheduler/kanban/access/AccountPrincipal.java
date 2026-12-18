@@ -25,7 +25,7 @@ public final class AccountPrincipal extends User {
         return id;
     }
 
-    long sessionVersion() {
+    public long sessionVersion() {
         return sessionVersion;
     }
 }

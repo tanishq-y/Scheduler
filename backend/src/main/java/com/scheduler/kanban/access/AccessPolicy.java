@@ -19,10 +19,7 @@ public class AccessPolicy {
 
     public WorkspaceRole workspace(UUID actor, UUID workspace) {
         return jdbc.sql("""
-                SELECT wm.role FROM workspace_memberships wm
-                JOIN workspaces w ON w.id = wm.workspace_id AND w.archived_at IS NULL
-                JOIN users u ON u.id = wm.user_id AND u.status = 'ACTIVE'
-                WHERE wm.workspace_id = :workspace AND wm.user_id = :actor AND wm.status = 'ACTIVE'
+                SELECT role FROM active_workspace_members WHERE workspace_id = :workspace AND user_id = :actor
                 """).param("workspace", workspace).param("actor", actor)
                 .query(WorkspaceRole.class).optional().orElseThrow(() -> missing());
     }
@@ -37,14 +34,8 @@ public class AccessPolicy {
 
     public BoardAccess board(UUID actor, UUID board) {
         return jdbc.sql("""
-                SELECT b.workspace_id, wm.role AS workspace_role, bm.role AS board_role
-                FROM boards b
-                JOIN workspaces w ON w.id = b.workspace_id AND w.archived_at IS NULL
-                JOIN board_memberships bm ON bm.board_id = b.id AND bm.status = 'ACTIVE'
-                JOIN workspace_memberships wm ON wm.workspace_id = b.workspace_id
-                    AND wm.user_id = bm.user_id AND wm.status = 'ACTIVE'
-                JOIN users u ON u.id = bm.user_id AND u.status = 'ACTIVE'
-                WHERE b.id = :board AND b.archived_at IS NULL AND bm.user_id = :actor
+                SELECT workspace_id, workspace_role, board_role FROM active_board_members
+                WHERE board_id = :board AND user_id = :actor
                 """).param("board", board).param("actor", actor)
                 .query((rs, row) -> new BoardAccess(rs.getObject("workspace_id", UUID.class),
                         WorkspaceRole.valueOf(rs.getString("workspace_role")),

@@ -11,6 +11,7 @@ import com.scheduler.kanban.access.AccessPolicy.BoardRole;
 import com.scheduler.kanban.access.AccessPolicy.MembershipStatus;
 import com.scheduler.kanban.access.AccessPolicy.WorkspaceRole;
 import com.scheduler.kanban.board.BoardActivity;
+import com.scheduler.kanban.notification.Outbox;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -23,11 +24,13 @@ class Directory {
     private final JdbcClient jdbc;
     private final AccessPolicy policy;
     private final BoardActivity activity;
+    private final Outbox outbox;
 
-    Directory(JdbcClient jdbc, AccessPolicy policy, BoardActivity activity) {
+    Directory(JdbcClient jdbc, AccessPolicy policy, BoardActivity activity, Outbox outbox) {
         this.jdbc = jdbc;
         this.policy = policy;
         this.activity = activity;
+        this.outbox = outbox;
     }
 
     List<WorkspaceView> workspaces(UUID actor) {
@@ -79,6 +82,7 @@ class Directory {
         jdbc.sql("SELECT add_default_board_columns(:board)").param("board", board).query().singleRow();
         addBoardGrant(workspace, board, actor, BoardRole.ADMIN);
         activity.record(actor, board, null, "BOARD_CREATED", "Created the board");
+        outbox.workspaceAdmins(actor, workspace, "BOARD_DIRECTORY_CHANGED");
         return new BoardView(board, title, workspace, true, true, true);
     }
 
@@ -119,6 +123,8 @@ class Directory {
             preserveBoardAdmins(workspace, null, member);
         }
         updateWorkspaceMembership(workspace, member, role, status);
+        outbox.accountAccess(actor, member);
+        outbox.workspaceAdmins(actor, workspace, "WORKSPACE_MEMBERSHIP_CHANGED");
     }
 
     @Transactional
@@ -133,6 +139,9 @@ class Directory {
         policy.workspace(successor, workspace);
         updateWorkspaceMembership(workspace, actor, WorkspaceRole.ADMIN, MembershipStatus.ACTIVE);
         updateWorkspaceMembership(workspace, successor, WorkspaceRole.OWNER, MembershipStatus.ACTIVE);
+        outbox.accountAccess(actor, actor);
+        outbox.accountAccess(actor, successor);
+        outbox.workspaceAdmins(actor, workspace, "WORKSPACE_MEMBERSHIP_CHANGED");
     }
 
     @Transactional
@@ -144,6 +153,8 @@ class Directory {
         if (addBoardGrant(workspace, board, member, role) == 0) {
             throw conflict("MEMBERSHIP_EXISTS", "This person already has a board membership. Update the existing membership.");
         }
+        outbox.accountAccess(actor, member);
+        outbox.board(actor, board, board, "BOARD_MEMBERSHIP_CHANGED");
     }
 
     @Transactional
@@ -162,6 +173,8 @@ class Directory {
         if (changed == 0) {
             throw missing();
         }
+        outbox.accountAccess(actor, member);
+        outbox.board(actor, board, board, "BOARD_MEMBERSHIP_CHANGED");
     }
 
     UUID activeWorkspaceMember(UUID workspace, String email) {

@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import com.scheduler.kanban.access.AccessPolicy;
 import com.scheduler.kanban.handoff.HandoffModel.*;
+import com.scheduler.kanban.notification.Outbox;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -19,21 +20,18 @@ import org.springframework.transaction.annotation.Transactional;
 class HandoffRoutes {
     private static final String ROUTE_FIELDS = "SELECT id, source_board_id, target_board_id, alias, coordinator_id, enabled, version FROM handoff_routes ";
     static final String ELIGIBLE_MEMBERS = """
-            FROM board_memberships bm
-            JOIN boards b ON b.id = bm.board_id AND b.archived_at IS NULL
-            JOIN workspaces w ON w.id = b.workspace_id AND w.archived_at IS NULL
-            JOIN workspace_memberships wm ON wm.workspace_id = b.workspace_id AND wm.user_id = bm.user_id
-            JOIN users u ON u.id = bm.user_id
-            WHERE bm.board_id = :board AND bm.status = 'ACTIVE' AND bm.role IN ('ADMIN', 'MEMBER')
-                AND wm.status = 'ACTIVE' AND wm.role <> 'VIEWER' AND u.status = 'ACTIVE'
+            FROM active_board_members
+            WHERE board_id = :board AND board_role IN ('ADMIN', 'MEMBER') AND workspace_role <> 'VIEWER'
             """;
 
     private final JdbcClient jdbc;
     private final AccessPolicy policy;
+    private final Outbox outbox;
 
-    HandoffRoutes(JdbcClient jdbc, AccessPolicy policy) {
+    HandoffRoutes(JdbcClient jdbc, AccessPolicy policy, Outbox outbox) {
         this.jdbc = jdbc;
         this.policy = policy;
+        this.outbox = outbox;
     }
 
     List<RouteAdmin> adminRoutes(UUID actor, UUID workspace) {
@@ -71,7 +69,7 @@ class HandoffRoutes {
             throw invalid("INVALID_ROUTE", "Choose two different active boards in this workspace.");
         }
         requireCoordinator(input.targetBoardId(), input.coordinatorId());
-        return jdbc.sql("""
+        RouteAdmin created = jdbc.sql("""
                 INSERT INTO handoff_routes (id, workspace_id, source_board_id, target_board_id, alias, coordinator_id)
                 VALUES (:id, :workspace, :source, :target, :alias, :coordinator)
                 ON CONFLICT DO NOTHING RETURNING id, source_board_id, target_board_id, alias, coordinator_id, enabled, version
@@ -79,6 +77,8 @@ class HandoffRoutes {
                 .param("target", input.targetBoardId()).param("alias", input.alias().strip())
                 .param("coordinator", input.coordinatorId()).query(RouteAdmin.class).optional()
                 .orElseThrow(() -> conflict("ROUTE_EXISTS", "This source already has that alias or a route to the destination."));
+        routeChanged(actor, workspace, created.sourceBoardId());
+        return created;
     }
 
     @Transactional
@@ -104,11 +104,18 @@ class HandoffRoutes {
                 .query(Boolean.class).single()) {
             throw conflict("ROUTE_EXISTS", "This source already has a route with that alias.");
         }
-        return jdbc.sql("""
+        RouteAdmin updated = jdbc.sql("""
                 UPDATE handoff_routes SET alias = :alias, coordinator_id = :coordinator, enabled = :enabled, version = version + 1
                 WHERE id = :route RETURNING id, source_board_id, target_board_id, alias, coordinator_id, enabled, version
                 """).param("alias", alias).param("coordinator", input.coordinatorId()).param("enabled", input.enabled())
                 .param("route", route).query(RouteAdmin.class).single();
+        routeChanged(actor, workspace, updated.sourceBoardId());
+        return updated;
+    }
+
+    private void routeChanged(UUID actor, UUID workspace, UUID source) {
+        outbox.board(actor, source, source, "HANDOFF_ROUTES_CHANGED");
+        outbox.workspaceAdmins(actor, workspace, "HANDOFF_ROUTES_CHANGED");
     }
 
     RouteAdmin sourceRoute(UUID board, UUID route) {
@@ -117,7 +124,7 @@ class HandoffRoutes {
     }
 
     boolean eligible(UUID board, UUID user) {
-        return jdbc.sql("SELECT EXISTS (SELECT 1 " + ELIGIBLE_MEMBERS + " AND u.id = :user)")
+        return jdbc.sql("SELECT EXISTS (SELECT 1 " + ELIGIBLE_MEMBERS + " AND user_id = :user)")
                 .param("board", board).param("user", user).query(Boolean.class).single();
     }
 
@@ -133,7 +140,7 @@ class HandoffRoutes {
     }
 
     private List<Candidate> candidates(UUID board) {
-        return jdbc.sql("SELECT u.id, u.email_normalized AS email " + ELIGIBLE_MEMBERS + " ORDER BY email")
+        return jdbc.sql("SELECT user_id AS id, email_normalized AS email " + ELIGIBLE_MEMBERS + " ORDER BY email")
                 .param("board", board).query(Candidate.class).list();
     }
 }

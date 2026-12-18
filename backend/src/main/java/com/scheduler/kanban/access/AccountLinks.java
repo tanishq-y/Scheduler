@@ -16,6 +16,7 @@ import java.util.UUID;
 import com.scheduler.kanban.access.AccessPolicy.BoardRole;
 import com.scheduler.kanban.access.AccessPolicy.WorkspaceRole;
 import com.scheduler.kanban.api.ApiProblem;
+import com.scheduler.kanban.notification.Outbox;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -29,13 +30,15 @@ class AccountLinks {
     private final AccessPolicy policy;
     private final Directory directory;
     private final PasswordEncoder passwords;
+    private final Outbox outbox;
     private final SecureRandom random = new SecureRandom();
 
-    AccountLinks(JdbcClient jdbc, AccessPolicy policy, Directory directory, PasswordEncoder passwords) {
+    AccountLinks(JdbcClient jdbc, AccessPolicy policy, Directory directory, PasswordEncoder passwords, Outbox outbox) {
         this.jdbc = jdbc;
         this.policy = policy;
         this.directory = directory;
         this.passwords = passwords;
+        this.outbox = outbox;
     }
 
     @Transactional
@@ -98,17 +101,21 @@ class AccountLinks {
                     .query(UUID.class).optional().orElseThrow(AccountLinks::signInToAccept);
         }
 
+        int granted = 0;
         if (invite.workspaceRole() != null) {
-            jdbc.sql("""
+            granted = jdbc.sql("""
                     INSERT INTO workspace_memberships (workspace_id, user_id, role)
                     VALUES (:workspace, :member, :role) ON CONFLICT DO NOTHING
                     """).param("workspace", workspace).param("member", member)
                     .param("role", invite.workspaceRole().name()).update();
+            if (granted != 0) outbox.workspaceAdmins(invite.issuedBy(), workspace, "WORKSPACE_MEMBERSHIP_CHANGED");
         }
         policy.workspace(member, workspace);
-        if (invite.boardRole() != null) {
-            directory.addBoardGrant(workspace, invite.boardId(), member, invite.boardRole());
+        if (invite.boardRole() != null && directory.addBoardGrant(workspace, invite.boardId(), member, invite.boardRole()) != 0) {
+            granted++;
+            outbox.board(invite.issuedBy(), invite.boardId(), invite.boardId(), "BOARD_MEMBERSHIP_CHANGED");
         }
+        if (granted != 0) outbox.accountAccess(invite.issuedBy(), member);
         jdbc.sql("UPDATE invitations SET consumed_at = clock_timestamp() WHERE token_digest = :digest")
                 .param("digest", digest).update();
     }

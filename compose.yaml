@@ -8,6 +8,7 @@ services:
       KANBAN_DB_USER: ${KANBAN_DB_USER:?Copy .env.example to .env first}
       KANBAN_DB_PASSWORD: ${KANBAN_DB_PASSWORD:?Copy .env.example to .env first}
       KANBAN_SMTP_HOST: mail
+      KANBAN_NOTIFICATIONS_ENABLED: ${KANBAN_NOTIFICATIONS_ENABLED:-true}
       KANBAN_STORAGE_ENDPOINT: http://storage:9000
       KANBAN_STORAGE_ACCESS_KEY: ${KANBAN_STORAGE_ACCESS_KEY:?Copy .env.example to .env first}
       KANBAN_STORAGE_SECRET_KEY: ${KANBAN_STORAGE_SECRET_KEY:?Copy .env.example to .env first}

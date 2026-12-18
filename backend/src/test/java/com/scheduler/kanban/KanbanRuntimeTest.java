@@ -1,5 +1,9 @@
 package com.scheduler.kanban;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.HttpCookie;
@@ -14,7 +18,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
@@ -567,7 +573,7 @@ class KanbanRuntimeTest {
             assertThat(engineer.send("POST", evidence + "/approve", Map.of("deliveryId", v1), approveKey).body())
                     .contains("IDEMPOTENCY_CONFLICT");
             assertThat(countFor("handoff_acceptances", handoff)).isEqualTo(1);
-            assertThat(countFor("outbox_events", handoff)).isEqualTo(1);
+            assertThat(approvalEvents(handoff)).isEqualTo(1);
             assertThat(read(engineer, evidence).path("acceptance").path("deliveryRevisionId").asText()).isEqualTo(v2);
             assertThat(move(engineer, card, fixture.active())).isEqualTo(204);
 
@@ -594,7 +600,8 @@ class KanbanRuntimeTest {
             String delivery = responseId(qa.send("POST", evidence, submission(qa, first, "Rollback case"), commandKey()), 201);
             Map<String, String> key = commandKey();
             String failedHandoff = first.substring(first.lastIndexOf('/') + 1);
-            jdbc.sql("ALTER TABLE outbox_events ADD CONSTRAINT week5_test_failure CHECK (handoff_id <> '" + failedHandoff + "')").update();
+            jdbc.sql("ALTER TABLE outbox_events ADD CONSTRAINT week5_test_failure "
+                    + "CHECK (event_type <> 'EVIDENCE_APPROVED' OR handoff_id <> '" + failedHandoff + "')").update();
             try {
                 // Block the outbox insert after the approval has written state and history inside its transaction.
                 try (var blocker = dataSource.getConnection(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -614,7 +621,7 @@ class KanbanRuntimeTest {
                     }
                 }
                 assertThat(countFor("handoff_acceptances", first)).isZero();
-                assertThat(countFor("outbox_events", first)).isZero();
+                assertThat(approvalEvents(first)).isZero();
                 assertThat(engineer.get(first + "/history").body()).doesNotContain("EVIDENCE_APPROVED");
                 assertThat(read(engineer, card + "/handoff-gates").path("blockingCount").asInt()).isEqualTo(2);
             } finally {
@@ -676,7 +683,7 @@ class KanbanRuntimeTest {
                     assertThat(move(engineer, card, fixture.active())).isEqualTo(409);
                     assertThat(engineer.send("POST", path + "/approve", Map.of("deliveryId", v2), commandKey()).statusCode()).isEqualTo(200);
                 }
-                assertThat(countFor("outbox_events", handoff)).isEqualTo(1);
+                assertThat(approvalEvents(handoff)).isEqualTo(1);
             }
 
             String reassigned = publishAndAgree(engineer, qa, newDraft(engineer, fixture, "Reassigned report"), null, List.of());
@@ -694,6 +701,201 @@ class KanbanRuntimeTest {
             assertThat(countFor("handoff_acceptances", reassigned)).isZero();
         }
     }
+
+    @Test
+    void liveNotificationsRespectBoardScopeRevocationAndSessionLogout() throws Exception {
+        try (Browser admin = new Browser(); Browser engineer = new Browser(); Browser qa = new Browser();
+                Browser signedOut = new Browser()) {
+            var fixture = weekFive(admin, engineer, qa, "Notifications");
+            assertThat(signedOut.status("/events")).isEqualTo(401);
+
+            try (var engineeringStream = new RefreshStream(engineer); var qaStream = new RefreshStream(qa)) {
+                String card = releaseCard(engineer, fixture);
+                UUID foreign = outboxEvent("CARD_CREATED", UUID.fromString(card.substring("/cards/".length())));
+                assertThat(engineeringStream.waitFor(foreign, 5000)).isTrue();
+                assertThat(qaStream.waitFor(foreign, 650)).isFalse();
+                assertThat(qa.get("/notifications").body()).doesNotContain(foreign.toString());
+                assertThat(qa.send("POST", "/notifications/" + foreign + "/read", null).statusCode()).isEqualTo(404);
+
+                String id = newDraft(engineer, fixture, "Week 6 shared review");
+                String handoff = "/handoffs/" + id;
+                String published = responseId(engineer.send("POST", handoff + "/publish",
+                        Map.of("expectedVersion", version(engineer, "/handoff-drafts/" + id)), commandKey()), 200);
+                assertThat(published).isEqualTo(id);
+                UUID publication = outboxEvent("HANDOFF_PUBLISHED", UUID.fromString(id));
+                assertThat(qaStream.waitFor(publication, 5000)).isTrue();
+                assertThat(engineeringStream.waitFor(publication, 5000)).isTrue();
+                var notification = notification(qa, publication);
+                assertThat(notification.path("title").asText()).isEqualTo("Week 6 shared review");
+                assertThat(notification.path("handoffId").asText()).isEqualTo(id);
+                assertThat(notification.path("readAt").isNull()).isTrue();
+                assertThat(qa.get("/notifications").body()).doesNotContain("Share the scoped QA report.");
+                assertThat(qa.send("POST", "/notifications/" + publication + "/read", null).statusCode()).isEqualTo(204);
+                assertThat(qa.send("POST", "/notifications/" + publication + "/read", null).statusCode()).isEqualTo(204);
+                assertThat(notification(qa, publication).path("readAt").isTextual()).isTrue();
+
+                UUID queued = UUID.randomUUID();
+                jdbc.sql("""
+                        INSERT INTO outbox_events (id, actor_id, handoff_id, event_type, resource_id, available_at)
+                        VALUES (:id, :actor, :handoff, 'MESSAGE_POSTED', :id, clock_timestamp() + interval '1 hour')
+                        """).param("id", queued).param("actor", user("asha@example.test"))
+                        .param("handoff", UUID.fromString(id)).update();
+                assertThat(admin.send("PATCH", fixture.target() + "/members/" + user("ravi@example.test"),
+                        Map.of("role", "MEMBER", "status", "SUSPENDED")).statusCode()).isEqualTo(204);
+                jdbc.sql("UPDATE outbox_events SET available_at = clock_timestamp() WHERE id = :id")
+                        .param("id", queued).update();
+
+                assertThat(engineeringStream.waitFor(queued, 5000)).isTrue();
+                assertThat(qaStream.waitFor(queued, 650)).isFalse();
+                assertThat(qa.status(handoff)).isEqualTo(404);
+                assertThat(qa.get("/notifications").body()).doesNotContain(publication.toString(), id, "Week 6 shared review");
+                assertThat(qa.send("POST", "/notifications/" + publication + "/read", null).statusCode()).isEqualTo(404);
+                assertThat(receipts(queued, user("ravi@example.test"))).isZero();
+
+                assertThat(qa.send("POST", "/session/logout", null).statusCode()).isEqualTo(204);
+                qaStream.closed.get(12, TimeUnit.SECONDS);
+                assertThat(qa.status("/events")).isEqualTo(401);
+            }
+        }
+    }
+
+    @Test
+    void retriesCommittedOutboxEventsWithoutDuplicatingReceipts() throws Exception {
+        try (Browser admin = new Browser(); Browser engineer = new Browser(); Browser qa = new Browser()) {
+            var fixture = weekFive(admin, engineer, qa, "DeliveryRetry");
+            UUID board = UUID.fromString(fixture.source().substring("/boards/".length()));
+            UUID event = UUID.randomUUID();
+            UUID recipient = user("asha@example.test");
+            jdbc.sql("ALTER TABLE notifications ADD CONSTRAINT week6_retry_failure CHECK (event_id <> '" + event + "')").update();
+            try (var transaction = dataSource.getConnection()) {
+                transaction.setAutoCommit(false);
+                try (var insert = transaction.prepareStatement("""
+                        INSERT INTO outbox_events (id, board_id, event_type, resource_id) VALUES (?, ?, 'CARD_UPDATED', ?)
+                        """)) {
+                    insert.setObject(1, event);
+                    insert.setObject(2, board);
+                    insert.setObject(3, board);
+                    insert.executeUpdate();
+                    assertThat(visibleOutbox(event)).isFalse();
+                    assertThat(receipts(event, recipient)).isZero();
+                    transaction.commit();
+                }
+                await(() -> attempted(event) > 0);
+                assertThat(delivered(event)).isFalse();
+                assertThat(receipts(event, recipient)).isZero();
+            } finally {
+                jdbc.sql("ALTER TABLE notifications DROP CONSTRAINT week6_retry_failure").update();
+            }
+
+            await(() -> delivered(event));
+            assertThat(attempted(event)).isGreaterThan(1);
+            assertThat(receipts(event, recipient)).isEqualTo(1);
+            var first = notification(engineer, event);
+            assertThat(first.path("eventType").asText()).isEqualTo("CARD_UPDATED");
+            assertThat(engineer.send("POST", "/notifications/" + event + "/read", null).statusCode()).isEqualTo(204);
+            String readAt = notification(engineer, event).path("readAt").asText();
+
+            int completedAttempts = attempted(event);
+            jdbc.sql("UPDATE outbox_events SET delivered_at = NULL, available_at = clock_timestamp() WHERE id = :id")
+                    .param("id", event).update();
+            await(() -> attempted(event) > completedAttempts && delivered(event));
+            assertThat(receipts(event, recipient)).isEqualTo(1);
+            assertThat(notification(engineer, event).path("readAt").asText()).isEqualTo(readAt);
+        }
+    }
+
+    private UUID outboxEvent(String type, UUID resource) {
+        return jdbc.sql("SELECT id FROM outbox_events WHERE event_type = :type AND resource_id = :resource")
+                .param("type", type).param("resource", resource).query(UUID.class).single();
+    }
+
+    private JsonNode notification(Browser browser, UUID event) throws Exception {
+        return read(browser, "/notifications").path("items").valueStream()
+                .filter(item -> event.toString().equals(item.path("id").asText())).findFirst().orElseThrow();
+    }
+
+    private long receipts(UUID event, UUID recipient) {
+        return jdbc.sql("SELECT count(*) FROM notifications WHERE event_id = :id AND recipient_id = :recipient")
+                .param("id", event).param("recipient", recipient).query(Long.class).single();
+    }
+
+    private boolean visibleOutbox(UUID event) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM outbox_events WHERE id = :id)")
+                .param("id", event).query(Boolean.class).single();
+    }
+
+    private int attempted(UUID event) {
+        return jdbc.sql("SELECT attempts FROM outbox_events WHERE id = :id")
+                .param("id", event).query(Integer.class).single();
+    }
+
+    private boolean delivered(UUID event) {
+        return jdbc.sql("SELECT delivered_at IS NOT NULL FROM outbox_events WHERE id = :id")
+                .param("id", event).query(Boolean.class).single();
+    }
+
+    private void await(java.util.function.BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            if (condition.getAsBoolean()) return;
+            Thread.sleep(40);
+        }
+        assertThat(condition.getAsBoolean()).isTrue();
+    }
+
+    private final class RefreshStream implements AutoCloseable {
+        private final InputStream input;
+        private final LinkedBlockingQueue<Frame> frames = new LinkedBlockingQueue<>();
+        private final CompletableFuture<Void> closed = new CompletableFuture<>();
+
+        private RefreshStream(Browser browser) throws Exception {
+            var response = browser.client.send(browser.request("/events").header("Accept", "text/event-stream").build(),
+                    HttpResponse.BodyHandlers.ofInputStream());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.headers().firstValue("Content-Type").orElseThrow()).startsWith("text/event-stream");
+            input = response.body();
+            Thread.ofVirtual().start(this::collect);
+        }
+
+        private void collect() {
+            try (var lines = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
+                String event = null;
+                String data = null;
+                for (String line; (line = lines.readLine()) != null;) {
+                    if (line.startsWith("id:")) event = line.substring(3).strip();
+                    if (line.startsWith("data:")) data = line.substring(5).strip();
+                    if (line.isEmpty()) {
+                        if (event != null && data != null) frames.add(new Frame(event, data));
+                        event = null;
+                        data = null;
+                    }
+                }
+            } catch (IOException connectionClosed) {
+                // The HTTP client can surface EOF or an I/O error after session invalidation.
+            } finally {
+                closed.complete(null);
+            }
+        }
+
+        private boolean waitFor(UUID id, long timeoutMs) throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            long remaining;
+            while ((remaining = deadline - System.nanoTime()) > 0) {
+                Frame frame = frames.poll(remaining, TimeUnit.NANOSECONDS);
+                if (frame == null) break;
+                assertThat(frame.data()).isEqualTo("refresh");
+                if (frame.id().equals(id.toString())) return true;
+            }
+            return false;
+        }
+
+        @Override
+        public void close() throws IOException {
+            input.close();
+        }
+    }
+
+    private record Frame(String id, String data) {}
 
     private WeekFive weekFive(Browser admin, Browser engineer, Browser qa, String label) throws Exception {
         admin.signIn("dev@example.test", DEMO_PASSWORD);
@@ -768,6 +970,11 @@ class KanbanRuntimeTest {
 
     private int countFor(String table, String handoff) {
         return jdbc.sql("SELECT count(*) FROM " + table + " WHERE handoff_id = :id")
+                .param("id", UUID.fromString(handoff.substring(handoff.lastIndexOf('/') + 1))).query(Integer.class).single();
+    }
+
+    private int approvalEvents(String handoff) {
+        return jdbc.sql("SELECT count(*) FROM outbox_events WHERE handoff_id = :id AND event_type = 'EVIDENCE_APPROVED'")
                 .param("id", UUID.fromString(handoff.substring(handoff.lastIndexOf('/') + 1))).query(Integer.class).single();
     }
 

@@ -1,8 +1,9 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, errorMessage, get, send, type Session } from './api';
 import { Directory } from './directory';
 import { AcceptInvite, RequestReset, ResetPassword, SignIn } from './identity';
+import { LiveUpdates } from './live-updates';
 import './styles.css';
 
 const url = new URL(window.location.href);
@@ -20,6 +21,7 @@ function App() {
   const [page, setPage] = useState<Page>(linkView === 'invite' || linkView === 'reset' ? linkView : 'home');
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
+  const expireSession = useCallback(() => setSession(null), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,7 +68,7 @@ function App() {
           }} /><button className="text-button" onClick={() => setPage('forgot')}>Request a new link</button></>
         : page === 'forgot' ? <><h1>Reset your password</h1><RequestReset />
             <button className="text-button" onClick={() => setPage('home')}>Back to sign in</button></>
-        : session ? <Directory />
+        : session ? <LiveUpdates onExpired={expireSession}><Directory /></LiveUpdates>
         : <><h1>Sign in</h1><SignIn onSignedIn={setSession} />
             <button className="text-button" onClick={() => setPage('forgot')}>Forgot your password?</button></>}
     </main>

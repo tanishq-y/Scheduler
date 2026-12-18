@@ -16,6 +16,7 @@ import com.scheduler.kanban.handoff.HandoffAccess.Row;
 import com.scheduler.kanban.handoff.HandoffModel.ProposalStatus;
 import com.scheduler.kanban.handoff.HandoffModel.Side;
 import com.scheduler.kanban.handoff.HandoffModel.Status;
+import com.scheduler.kanban.notification.Outbox;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -33,14 +34,16 @@ class EvidenceWorkflow {
     private final HandoffCommands commands;
     private final Attachments files;
     private final HandoffWorkflow handoffs;
+    private final Outbox outbox;
 
     EvidenceWorkflow(JdbcClient jdbc, HandoffAccess access, HandoffCommands commands, Attachments files,
-            HandoffWorkflow handoffs) {
+            HandoffWorkflow handoffs, Outbox outbox) {
         this.jdbc = jdbc;
         this.access = access;
         this.commands = commands;
         this.files = files;
         this.handoffs = handoffs;
+        this.outbox = outbox;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -87,6 +90,7 @@ class EvidenceWorkflow {
                     version = version + 1, updated_at = clock_timestamp() WHERE id = :handoff
                 """).param("handoff", id).param("delivery", delivery).update();
         event(id, actor, delivery, "EVIDENCE_SUBMITTED", null);
+        outbox.handoff(actor, id, delivery, "EVIDENCE_SUBMITTED", handoff.version() + 1);
         commands.record(handoff, actor, "EVIDENCE_SUBMIT", key, fingerprint, delivery);
         return new Result(delivery);
     }
@@ -100,6 +104,7 @@ class EvidenceWorkflow {
                 WHERE id = :handoff
                 """).param("handoff", id).update();
         event(id, actor, input.deliveryId(), "EVIDENCE_CHANGES_REQUESTED", input.reason().strip());
+        outbox.handoff(actor, id, input.deliveryId(), "EVIDENCE_CHANGES_REQUESTED", handoff.version() + 1);
     }
 
     Result approve(UUID actor, UUID id, UUID key, Decision decision) {
@@ -123,11 +128,8 @@ class EvidenceWorkflow {
                     version = version + 1, updated_at = clock_timestamp() WHERE id = :handoff
                 """).param("handoff", id).update();
         event(id, actor, delivery, "EVIDENCE_APPROVED", null);
-        jdbc.sql("""
-                INSERT INTO outbox_events (id, handoff_id, event_type, resource_id, resource_version)
-                VALUES (:id, :handoff, 'EVIDENCE_APPROVED', :delivery, :version)
-                """).param("id", UUID.randomUUID()).param("handoff", id).param("delivery", delivery)
-                .param("version", handoff.version() + 1).update();
+        outbox.handoff(actor, id, delivery, "EVIDENCE_APPROVED", handoff.version() + 1);
+        outbox.gatedCards(actor, id);
         commands.record(handoff, actor, "EVIDENCE_APPROVE", key, fingerprint, delivery);
         return new Result(delivery);
     }

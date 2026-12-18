@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { send } from './api';
 import { ActionForm, field } from './forms';
 import { HandoffRecovery, HandoffRouteAdmin } from './handoff-admin';
 import { HandoffDrafts } from './handoff-drafts';
 import { HandoffInbox } from './handoff-inbox';
 import { Kanban } from './kanban';
+import { Notifications, type Notification } from './notifications';
 import { useData } from './use-data';
 
 type WorkspaceRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
@@ -24,6 +25,7 @@ function display(value: string) {
 
 export function Directory() {
   const [selected, setSelected] = useState('');
+  const [navigation, setNavigation] = useState<Notification>();
   const [version, setVersion] = useState(0);
   const workspaces = useData<Workspace[]>('/workspaces', version);
   const current = workspaces?.data?.find((workspace) => workspace.id === selected) ?? workspaces?.data?.[0];
@@ -39,15 +41,24 @@ export function Directory() {
       </nav>
     </aside>
     <section className="workspace-content">
+      <Notifications onOpen={(entry) => {
+        if (entry.workspaceId) {
+          setSelected(entry.workspaceId);
+          setNavigation({ ...entry });
+        }
+      }} />
       {workspaces?.error ? <p className="error" role="alert">{workspaces.error}</p>
-        : current ? <WorkspacePanel key={current.id} workspace={current} refresh={() => setVersion((value) => value + 1)} />
+        : current ? <WorkspacePanel key={current.id} workspace={current} refresh={() => setVersion((value) => value + 1)}
+          navigation={navigation?.workspaceId === current.id ? navigation : undefined} />
         : workspaces?.data ? <><h1>Workspaces</h1><p>You have no active workspace memberships.</p></>
         : <p role="status">Loading workspaces…</p>}
     </section>
   </div>;
 }
 
-function WorkspacePanel({ workspace, refresh }: { workspace: Workspace; refresh: () => void }) {
+function WorkspacePanel({ workspace, refresh, navigation }: {
+  workspace: Workspace; refresh: () => void; navigation?: Notification;
+}) {
   const [version, setVersion] = useState(0);
   const [openBoard, setOpenBoard] = useState('');
   const [openHandoff, setOpenHandoff] = useState('');
@@ -58,6 +69,11 @@ function WorkspacePanel({ workspace, refresh }: { workspace: Workspace; refresh:
   const admin = workspace.role === 'OWNER' || workspace.role === 'ADMIN';
   const refreshBoards = () => setVersion((value) => value + 1);
   const refreshHandoffs = () => setHandoffRevision((value) => value + 1);
+
+  useEffect(() => {
+    if (navigation?.boardId) setOpenBoard(navigation.boardId);
+    if (navigation?.handoffId) setOpenHandoff(navigation.handoffId);
+  }, [navigation]);
 
   return <>
     <h1>{workspace.name}</h1>

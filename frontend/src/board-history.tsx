@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { errorMessage, get } from './api';
+import { useLiveVersion } from './live-updates';
 
 type Cursor = { beforeAt: string; beforeId: string };
 type Page<T> = { items: T[]; next: Cursor | null };
@@ -13,6 +14,7 @@ export function BoardHistory<T extends { id: string }>({ path, version, empty, r
   const [page, setPage] = useState<Page<T>>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const live = useLiveVersion();
 
   useEffect(() => {
     let current = true;
@@ -22,10 +24,13 @@ export function BoardHistory<T extends { id: string }>({ path, version, empty, r
         setError('');
       }
     }).catch((failure: unknown) => {
-      if (current) setError(errorMessage(failure));
+      if (current) {
+        setPage(undefined);
+        setError(errorMessage(failure));
+      }
     });
     return () => { current = false; };
-  }, [path, version]);
+  }, [path, version, live]);
 
   async function older() {
     if (!page?.next || loading) return;

@@ -19,6 +19,7 @@ import com.scheduler.kanban.access.AccessPolicy;
 import com.scheduler.kanban.access.AccessPolicy.BoardAccess;
 import com.scheduler.kanban.board.BoardModel.*;
 import com.scheduler.kanban.handoff.CardGates;
+import com.scheduler.kanban.notification.Outbox;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
@@ -46,12 +47,14 @@ class BoardWorkflow {
     private final AccessPolicy policy;
     private final BoardActivity activity;
     private final CardGates gates;
+    private final Outbox outbox;
 
-    BoardWorkflow(JdbcClient jdbc, AccessPolicy policy, BoardActivity activity, CardGates gates) {
+    BoardWorkflow(JdbcClient jdbc, AccessPolicy policy, BoardActivity activity, CardGates gates, Outbox outbox) {
         this.jdbc = jdbc;
         this.policy = policy;
         this.activity = activity;
         this.gates = gates;
+        this.outbox = outbox;
     }
 
     Snapshot snapshot(UUID actor, UUID board, Filters filters) {
@@ -91,11 +94,12 @@ class BoardWorkflow {
 
     @Transactional
     void renameBoard(UUID actor, UUID board, Name input) {
-        lockBoard(actor, board, true);
+        BoardAccess access = lockBoard(actor, board, true);
         requireVersion(board(board).version(), input.expectedVersion());
         jdbc.sql("UPDATE boards SET title = :title, version = version + 1 WHERE id = :board")
                 .param("title", input.title().strip()).param("board", board).update();
         activity(actor, board, null, "BOARD_RENAMED", "Renamed the board");
+        outbox.workspaceAdmins(actor, access.workspaceId(), "BOARD_DIRECTORY_CHANGED");
     }
 
     @Transactional
@@ -110,6 +114,7 @@ class BoardWorkflow {
         if (!boards.equals(reordered)) {
             place(Order.BOARDS, access.workspaceId(), reordered);
             activity(actor, board, null, "BOARD_REORDERED", "Reordered the board");
+            outbox.workspaceAdmins(actor, access.workspaceId(), "BOARD_DIRECTORY_CHANGED");
         }
     }
 
@@ -117,9 +122,11 @@ class BoardWorkflow {
     void archiveBoard(UUID actor, UUID board, Version input) {
         BoardAccess access = lockBoard(actor, board, true);
         requireVersion(board(board).version(), input.expectedVersion());
+        outbox.boardRemoved(actor, board);
         archive(Order.BOARDS, board);
         place(Order.BOARDS, access.workspaceId(), order(Order.BOARDS, access.workspaceId()));
         activity(actor, board, null, "BOARD_ARCHIVED", "Archived the board");
+        outbox.workspaceAdmins(actor, access.workspaceId(), "BOARD_DIRECTORY_CHANGED");
     }
 
     @Transactional
