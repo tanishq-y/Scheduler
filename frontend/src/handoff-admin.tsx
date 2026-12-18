@@ -72,7 +72,7 @@ export function HandoffRecovery({ boardId, onChange }: { boardId: string; onChan
   const [open, setOpen] = useState(false);
   const [version, setVersion] = useState(0);
   const path = '/boards/' + boardId + '/handoff-participants';
-  const records = useData<Recovery[]>(open ? path : null, version);
+  const records = useData<Recovery[]>(open ? path : null, version, 'activity');
   const candidates = useData<Candidate[]>(open ? path + '/candidates' : null, version);
 
   return <details className="panel" onToggle={(event) => setOpen(event.currentTarget.open)}>

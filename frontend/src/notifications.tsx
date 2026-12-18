@@ -43,7 +43,7 @@ export function Notifications({ onOpen }: { onOpen: (entry: Notification) => voi
   const [older, setOlder] = useState<{ first: Page; items: Notification[]; next: Cursor | null }>();
   const [loading, setLoading] = useState(false);
   const [olderError, setOlderError] = useState('');
-  const result = useData<Page>('/notifications', version);
+  const result = useData<Page>('/notifications', version, 'activity');
   const page = result?.data;
   const more = older?.first === page ? older : undefined;
   const items = [...(page?.items ?? []), ...(more?.items ?? [])];

@@ -1,20 +1,21 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { errorMessage, get } from './api';
-import { useLiveVersion } from './live-updates';
+import { useLiveVersion, type LiveScope } from './live-updates';
 
 type Cursor = { beforeAt: string; beforeId: string };
 type Page<T> = { items: T[]; next: Cursor | null };
 
-export function BoardHistory<T extends { id: string }>({ path, version, empty, render }: {
+export function BoardHistory<T extends { id: string }>({ path, version, empty, render, liveScope }: {
   path: string;
   version: number;
   empty: string;
   render: (item: T) => ReactNode;
+  liveScope?: LiveScope;
 }) {
   const [page, setPage] = useState<Page<T>>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const live = useLiveVersion();
+  const live = useLiveVersion(liveScope);
 
   useEffect(() => {
     let current = true;

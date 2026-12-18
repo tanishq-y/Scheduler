@@ -20,7 +20,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
   handoffRevision: number;
 }) {
   const path = '/boards/' + boardId;
-  const live = useLiveVersion();
+  const live = useLiveVersion('board');
   const [filters, setFilters] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [revision, setRevision] = useState(0);

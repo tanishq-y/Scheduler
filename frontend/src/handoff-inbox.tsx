@@ -15,7 +15,7 @@ export function HandoffInbox({ workspaceId, selection, select, version, refresh 
       <h2>Handoff inbox</h2>
       <button type="button" className="text-button" onClick={refresh}>Refresh handoffs</button>
     </div>
-    <BoardHistory<InboxItem> path={'/workspaces/' + workspaceId + '/handoffs'} version={version} empty="No shared handoffs yet." render={(item) => <>
+    <BoardHistory<InboxItem> path={'/workspaces/' + workspaceId + '/handoffs'} version={version} liveScope="activity" empty="No shared handoffs yet." render={(item) => <>
       <button type="button" className="nav-button" onClick={() => select(item.id)}>{item.title}</button>
       <p className="muted">{statusLabels[item.status]} · {sideLabel(item.yourSide)}</p>
     </>} />
@@ -97,7 +97,7 @@ function HandoffContent({ handoff, path, version, refresh }: {
     </>}
     <HandoffEvidence handoff={handoff} version={version} refresh={refresh} />
     <h4>Shared history</h4>
-    <BoardHistory<Event> path={path + '/history'} version={version} empty="No shared activity yet." render={(item) => <HistoryEvent event={item} />} />
+    <BoardHistory<Event> path={path + '/history'} version={version} liveScope="activity" empty="No shared activity yet." render={(item) => <HistoryEvent event={item} />} />
   </>;
 }
 

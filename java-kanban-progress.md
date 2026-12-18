@@ -1,6 +1,6 @@
 # Java Kanban implementation progress
 
-Updated 17 December 2026. The [technical blueprint](java-kanban-blueprint.md) defines release behavior, the [implementation workplan](java-kanban-workplan.md) defines the phase exit gates, and the [tradeoffs and decisions](java-kanban-tradeoffs-and-decisions.md) document records design defaults. Use this file to record completed work, verification, and the next open items after each slice.
+Updated 19 December 2026. The [technical blueprint](java-kanban-blueprint.md) defines release behavior, the [implementation workplan](java-kanban-workplan.md) defines the phase exit gates, and the [tradeoffs and decisions](java-kanban-tradeoffs-and-decisions.md) document records design defaults. Use this file to record completed work, verification, and the next open items after each slice.
 
 ## Week 1 · Project and runtime
 
@@ -153,6 +153,34 @@ Start Compose with the demo profile described under Week 2. Open a published han
 
 The dispatcher runs by default. For an isolated restart check, start the app with `KANBAN_NOTIFICATIONS_ENABLED=false`, commit a message, then recreate the app with the dispatcher enabled. Use the same PostgreSQL volume for both runs. Browser sessions reconnect and fetch their current authorized views.
 
+## Week 7 · Release staging and recovery
+
+| Status | Work |
+| --- | --- |
+| Implemented | Added the loopback HTTPS Compose overlay, a paired PostgreSQL and RustFS recovery tool, and the [release runbook and test matrix](java-kanban-release-runbook.md). |
+| Verified with Maven | All 14 tests passed, including 2 handoff state tests and 12 PostgreSQL-backed integration tests. The frontend type check and production build passed. |
+| Verified through the HTTPS proxy | The client verified the staging CA and negotiated TLS 1.3. Readiness returned `UP`. The app issued secure session cookies and delivered HTTPS invite and reset links to Mailpit. |
+| Verified in separate browser profiles | The source stage and the restored release image both passed the two-board walkthrough. Private card, comment, and file access stayed scoped. Friday stayed committed during negotiation. A superseded proposal and stale v1 approval failed. One v2 acceptance plus explicit resolution of the second gate cleared the move. The stage rejected invalid and oversized files, retried delayed delivery, and removed protected access after revocation. |
+| Pilot baseline and fix | With 200 cards and 20 live Chrome sessions on Docker Desktop, p95 board reads were 327 ms over 128 samples and the slowest of eight handoff messages took 2.94 seconds to appear in all four QA browsers. The diagnostic found 10 full Engineering board reloads per message. Outbox delivery for the baseline messages took 130–652 ms from the stored message timestamp. Scoped refreshes now avoid board snapshot and directory reads on handoff-only changes. |
+| Verified paired restore | Backed up PostgreSQL and the RustFS volume from the image with message-specific refresh while staging writes were paused, then restarted the source. Recovered both archives in a fresh Compose project over HTTPS. Verified all seven migrations, restored sessions cleared, unused links invalidated, three original synthetic accounts able to sign in, 200 cards, the moved release card, the agreed deadline and v2 acceptance, and matching hashes for the shared brief and accepted evidence. The original Engineering file and card still returned 404 to QA. A new message appeared live in the restored QA browser. |
+
+The Windows test host ran Chrome and Docker Desktop together with 16 logical CPUs and about 8 GB of host RAM. Docker Desktop reported about 3.7 GiB of memory. Each pilot ran with 20 authenticated streams, 16 browsers with Engineering open, and 200 active cards on that board. It timed 128 warm board responses through browser JSON parsing and timed new shared messages until they appeared in all four QA browsers.
+
+| Pilot run | Board read p95 | Slowest live update | Observation |
+| --- | ---: | ---: | --- |
+| Baseline | 327 ms | 2.94 s | Eight messages. Each diagnostic message triggered 10 Kanban snapshot reads. |
+| Scoped refresh | 438 ms | 5.19 s | Eight messages and zero message-triggered Kanban snapshot reads. An idle stream stayed open for 92 seconds through Nginx. |
+| Instrumented rerun | 2,913 ms | 16.13 s | Five messages. The slowest POST took 9.93 seconds to return, and its refresh frame reached all four QA browsers after 10.74 seconds. The outbox recorded delivery 207–580 ms after message creation. |
+| Scoped refresh with browser timings | 292 ms | 4.87 s | Eight messages and zero message-triggered Kanban snapshot reads. Three messages exceeded two seconds. The Windows host reported 41–128 MiB of free physical memory during the message samples. |
+| Message-specific refresh | 314 ms | 2.41 s | Eight messages, zero message-triggered Kanban snapshot reads, and three requests per QA browser per message. Seven updates arrived in 0.76–1.09 seconds. Windows reported 55 MiB of free physical memory during the first sample and 916–1,034 MiB during the other seven. |
+| Final pilot with separate measurement phases | 119 ms | 1.974 s | With all 20 sessions connected, timed eight messages before the 128 warm board reads. All eight met the two-second target. Each QA browser made three requests per message and no browser reloaded the Kanban snapshot during the message phase. Windows reported 860–1,026 MiB of free physical memory during those samples. |
+
+The first scope change left seven requests per QA browser after each message. The message-specific hint limits the refresh to views affected by a post, including the handoff lists whose order depends on recent activity. Session and audience checks still run before sending each hint.
+
+The paired archives remain in `release-backup-message-refresh` under the rehearsal directory, with `scheduler-staging:week7-recovery` retained locally. The temporary Compose recovery project was removed. The source staging and regular development readiness endpoints both returned `200 UP` after cleanup.
+
+**Week 7 exit.** The final image passed HTTPS staging, the two-board browser walkthrough, and paired recovery. Both performance targets passed in the final pilot. The previous message-specific run measured a 2.41-second update immediately after the board-read burst.
+
 ## Next decisions by phase
 
-- **Weeks 7–8** Stage the release, verify restore and performance, and capture the demo once the earlier exit gates pass.
+- **Week 8** Rehearse from a clean checkout, capture the demo sequence, and assemble the portfolio package.

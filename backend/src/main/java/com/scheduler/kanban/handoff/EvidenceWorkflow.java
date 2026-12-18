@@ -74,7 +74,7 @@ class EvidenceWorkflow {
         var replay = commands.replay(handoff, actor, "EVIDENCE_SUBMIT", key, fingerprint);
         if (replay.isPresent()) return new Result(replay.get());
         access.version(handoff, input.expectedVersion());
-        if (handoff.status() != Status.IN_PROGRESS && handoff.status() != Status.IN_REVIEW) {
+        if (!handoff.status().acceptsEvidence()) {
             throw conflict("EVIDENCE_NOT_OPEN", "Agree a deadline before submitting evidence. Closed handoffs keep their existing revisions.");
         }
         UUID delivery = UUID.randomUUID();

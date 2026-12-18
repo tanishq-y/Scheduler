@@ -27,7 +27,7 @@ export function Directory() {
   const [selected, setSelected] = useState('');
   const [navigation, setNavigation] = useState<Notification>();
   const [version, setVersion] = useState(0);
-  const workspaces = useData<Workspace[]>('/workspaces', version);
+  const workspaces = useData<Workspace[]>('/workspaces', version, 'access');
   const current = workspaces?.data?.find((workspace) => workspace.id === selected) ?? workspaces?.data?.[0];
 
   return <div className="directory">
@@ -64,7 +64,7 @@ function WorkspacePanel({ workspace, refresh, navigation }: {
   const [openHandoff, setOpenHandoff] = useState('');
   const [handoffRevision, setHandoffRevision] = useState(0);
   const path = '/workspaces/' + workspace.id;
-  const boards = useData<Board[]>(path + '/boards', version);
+  const boards = useData<Board[]>(path + '/boards', version, 'board');
   const board = boards?.data?.find((entry) => entry.id === openBoard && entry.canRead);
   const admin = workspace.role === 'OWNER' || workspace.role === 'ADMIN';
   const refreshBoards = () => setVersion((value) => value + 1);
@@ -111,7 +111,7 @@ function BoardPanel({ boardId, boards, onChange, handoffRevision, onHandoffsChan
   boardId: string; boards: Board[]; onChange: () => void; handoffRevision: number;
   onHandoffsChange: () => void; onPublished: (id: string) => void;
 }) {
-  const board = useData<Board>('/boards/' + boardId, 0);
+  const board = useData<Board>('/boards/' + boardId, 0, 'board');
   if (board?.error) return <p className="error" role="alert">{board.error}</p>;
   if (!board?.data) return <p role="status">Opening board…</p>;
 
@@ -130,7 +130,7 @@ function BoardPanel({ boardId, boards, onChange, handoffRevision, onHandoffsChan
 function BoardMembers({ board, onChange }: { board: Board; onChange: () => void }) {
   const [version, setVersion] = useState(0);
   const path = '/boards/' + board.id + '/members';
-  const members = useData<BoardMember[]>(path, version);
+  const members = useData<BoardMember[]>(path, version, 'access');
   const refresh = () => { setVersion((value) => value + 1); onChange(); };
 
   return <div className="management">
@@ -163,7 +163,7 @@ function WorkspaceMembers({ workspace, boards, onChange }: {
 }) {
   const [version, setVersion] = useState(0);
   const path = '/workspaces/' + workspace.id;
-  const members = useData<Member[]>(path + '/members', version);
+  const members = useData<Member[]>(path + '/members', version, 'access');
   const owner = workspace.role === 'OWNER';
   const roles = owner ? boardRoles : boardRoles.filter((role) => role !== 'ADMIN');
   const adminBoards = boards.filter((board) => board.canManageMembers);

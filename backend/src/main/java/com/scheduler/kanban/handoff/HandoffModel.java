@@ -19,7 +19,9 @@ final class HandoffModel {
 
     enum Status {
         DRAFT, AWAITING_AGREEMENT, IN_PROGRESS, IN_REVIEW, ACCEPTED, CANCELLED;
-        boolean open() { return this == AWAITING_AGREEMENT || this == IN_PROGRESS || this == IN_REVIEW; }
+        boolean open() { return this == AWAITING_AGREEMENT || acceptsEvidence(); }
+        boolean acceptsEvidence() { return this == IN_PROGRESS || this == IN_REVIEW; }
+        Status afterDeadlineAgreement() { return this == AWAITING_AGREEMENT ? IN_PROGRESS : this; }
     }
 
     enum ProposalStatus { PENDING, ACCEPTED, DECLINED, SUPERSEDED, CANCELLED }

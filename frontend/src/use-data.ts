@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { errorMessage, get } from './api';
-import { useLiveVersion } from './live-updates';
+import { useLiveVersion, type LiveScope } from './live-updates';
 
-export function useData<T>(path: string | null, version: number) {
-  const live = useLiveVersion();
+export function useData<T>(path: string | null, version: number, scope: LiveScope = 'state') {
+  const live = useLiveVersion(scope);
   const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
   useEffect(() => {
     if (!path) return;

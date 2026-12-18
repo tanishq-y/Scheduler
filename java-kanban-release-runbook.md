@@ -1,0 +1,79 @@
+# Scheduler Week 7 release runbook
+
+## Staging environment
+
+The release checks use a separate Docker Compose project on Docker Desktop. Nginx serves the app at `https://127.0.0.1:18443` with TLS and secure session cookies. PostgreSQL, RustFS, the application HTTP listener, and Mailpit SMTP stay on the Compose network. Mailpit’s capture UI listens on loopback port 18025. The staging stack uses synthetic accounts and data. This setup has no additional hosting cost.
+
+Use Docker Compose 2.24.4 or newer for the staging overlay and Node.js 22 for the recovery commands. Keep the staging environment file, CA signing key, and backup archives in a local directory outside the repository. Give the app its own database, storage, and demo passwords. A future hosted rollout needs a selected host, domain and TLS certificate, production SMTP, backup retention, and an owner for recovery. [Compose merge and override rules](https://docs.docker.com/reference/compose-file/merge/)
+
+### Start or update staging
+
+From the repository root in PowerShell, point to the local staging directory. The existing Week 7 rehearsal directory is `$env:TEMP\Scheduler-Week7-Release`.
+
+```powershell
+$releaseDir = Join-Path $env:TEMP 'Scheduler-Week7-Release'
+$stageEnv = Join-Path $releaseDir 'staging.env'
+$stage = @('-p', 'scheduler-week7', '--env-file', $stageEnv, '-f', 'compose.yaml', '-f', 'compose.staging.yaml')
+docker compose @stage config --quiet
+docker compose @stage up --build --detach --wait
+```
+
+For a fresh setup, create an environment file from `.env.example` with new local database and storage passwords. Add `KANBAN_PROFILE=demo`, your chosen `KANBAN_DEMO_PASSWORD`, and `KANBAN_STAGING_TLS_DIR` pointing to a directory containing `server.crt` and `server.key`. Use a local CA to sign a server certificate with the IP SAN `127.0.0.1` and the server-authentication usage. Keep the CA key separate from the mounted server certificate directory. The default staging ports are 18443 for HTTPS and 18025 for the mail capture UI.
+
+Verify the chain and readiness using the rehearsal CA file. This example scopes certificate trust to the Node process.
+
+```powershell
+$env:NODE_EXTRA_CA_CERTS = Join-Path $releaseDir 'ca\ca.crt'
+node -e "fetch('https://127.0.0.1:18443/actuator/health/readiness').then(async r=>{const b=await r.json(); console.log(r.status,b.status); if(!r.ok||b.status!=='UP') process.exitCode=1}).catch(e=>{console.error(e);process.exitCode=1})"
+docker compose @stage ps
+```
+
+Sign in with the demo password from the staging environment file. Use separate browser profiles for Asha and Ravi, and trust the rehearsal CA for the profile you use. Dev configures routes and Meera exercises read-only Engineering access. The generated email links target the HTTPS staging origin.
+
+### Restart and diagnose
+
+- Use `docker compose @stage up --detach --wait app proxy` to bring back the app and proxy with the staged image. Use `docker compose @stage restart app` to rehearse an application restart. Verify external HTTPS readiness and a live event in an already-open browser.
+- On a migration failure, capture `docker compose @stage logs --tail 100 app db` and inspect the Flyway migration history. Keep the paired backup and the application image from the same release. Restore into a fresh project if the migration leaves the data volume in a state that requires recovery.
+- For notification delays, inspect the app log for failed dispatch attempts and compare successive results of this database query. Due work that keeps growing or whose attempt count keeps increasing needs investigation.
+
+```powershell
+docker compose @stage exec -T db psql -U kanban -d kanban -c 'SELECT count(*) FILTER (WHERE available_at <= clock_timestamp()) AS due, min(available_at) AS next_attempt, max(attempts) AS largest_attempt_count FROM outbox_events WHERE delivered_at IS NULL'
+```
+
+## Paired backup and restore
+
+Schedule a short maintenance window on the staging app. The recovery tool stops application writes before stopping storage, takes a PostgreSQL custom-format dump and an offline RustFS data-volume archive, records their SHA-256 hashes and the app image ID, then restarts the source project. The archive contains personal and authentication data in any environment with real users. Store and transfer it as you would the underlying database and files. [PostgreSQL custom dumps](https://www.postgresql.org/docs/17/app-pgdump.html)
+
+```powershell
+$backupDir = Join-Path $releaseDir ("backup-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+node deploy/staging-recovery.mjs backup scheduler-week7 $stageEnv $backupDir
+```
+
+Prepare a second environment file for recovery. Keep the matching staging image available and choose unused loopback ports. For example, the rehearsal uses port 18543 for restored HTTPS and 18125 for restored Mailpit. The tool checks the archive hashes, checks the image ID, and requires a fresh Compose project. It restores the database and object volume before starting the app. Restored sessions and unused invite and reset links are invalidated, so reviewers sign in again. [PostgreSQL pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
+
+```powershell
+$restoreEnv = Join-Path $releaseDir 'restore.env'
+(Get-Content -LiteralPath $stageEnv) -replace '^KANBAN_STAGING_HTTPS_PORT=.*','KANBAN_STAGING_HTTPS_PORT=18543' -replace '^KANBAN_STAGING_MAIL_PORT=.*','KANBAN_STAGING_MAIL_PORT=18125' | Set-Content -LiteralPath $restoreEnv -Encoding ascii
+node deploy/staging-recovery.mjs restore scheduler-week7-restore $restoreEnv $backupDir
+```
+
+Sign in to the restored project as the original synthetic users. Confirm that the handoff retains its agreed deadline and accepted revision, the release card remains in its moved column, and the published brief copy and accepted evidence download with their original hashes. From QA, confirm that the original Engineering file remains private. Keep the database and object archives together throughout recovery.
+
+The verified rehearsal archives are in `release-backup-message-refresh` under `$releaseDir`. The matching local image is retained as `scheduler-staging:week7-recovery`. If a later build changes `scheduler-staging:local`, use `docker image tag scheduler-staging:week7-recovery scheduler-staging:local` before restoring these archives.
+
+### Reset a disposable demo
+
+Check the project and its volumes with `docker compose @stage ps` before resetting. For a synthetic staging reset, `docker compose @stage down --volumes` deletes that project’s database and object store. Start the project again with the demo profile to seed the accounts. Keep a paired backup if you want to recover the recorded scenario. The regular development project has its own Compose name and volumes.
+
+## Release test matrix
+
+| Release check | Verification |
+| --- | --- |
+| State and constraints | Run `./mvnw -B -f backend/pom.xml verify` after the frontend build. Handoff unit tests exercise first and later deadline agreement and the evidence submission states. The PostgreSQL suite checks migration, concurrent decisions, gate rollback, permissions, retries, and session revocation. |
+| HTTPS deployment | Build the two Compose manifests. Verify TLS with the explicit local CA, HTTPS readiness and static assets, Flyway history, secure session cookies, the event stream, private storage, and Mailpit. |
+| Two-board browser review | Use Asha, Ravi, Dev, and Meera. Check wrong-scope card, comment, file and notification access. Negotiate Friday and Monday, reject a superseded proposal and stale v1 approval, approve v2 once, and clear the second gate before moving the card. |
+| Failure paths | Exercise a rejected and oversized attachment, single-use invitation and password reset, cancelled gate replacement and waiver, delayed delivery with a forced retry, and participant revocation while connected. |
+| Pilot load | Populate Engineering with 200 cards and keep 20 browser sessions live. Time eight messages from submission to visible history in all four QA browsers. Measure 128 warm board reads through JSON parsing. Record the order of the phases and available host memory. Targets are two seconds per live update and 500 ms p95 per board read. |
+| Restore drill | Validate both archive hashes, restore into a fresh Compose project, and verify users, the approved revision, the moved card, and the authorized file bytes over HTTPS. |
+
+The [Week 7 verification log](java-kanban-progress.md#week-7--release-staging-and-recovery) records the rehearsal results.

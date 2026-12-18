@@ -91,6 +91,8 @@ Build the app in working slices. Each slice ends with a scenario you can run and
 
 **Exit gate.** The staging build passes the release checks and the demo runs over HTTPS. The backup and restore drill returns users, handoffs, and available evidence to a usable state.
 
+See the [release runbook and test matrix](java-kanban-release-runbook.md) and the [Week 7 verification log](java-kanban-progress.md#week-7--release-staging-and-recovery).
+
 ## Week 8. Polish the demo and deliver the portfolio package
 
 1. Rehearse with a new browser session and a fresh local checkout. Fix unreadable states, missing explanations, keyboard navigation issues, and setup steps that still need manual guessing.

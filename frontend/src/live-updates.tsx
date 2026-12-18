@@ -1,36 +1,55 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { ApiError, get, type Session } from './api';
 
-const LiveVersion = createContext(0);
+export type LiveScope = 'state' | 'activity' | 'board' | 'access';
+type RefreshHint = 'board' | 'handoff' | 'message' | 'access';
 
-export function useLiveVersion() {
-  return useContext(LiveVersion);
+const versions = {
+  state: createContext(0),
+  activity: createContext(0),
+  board: createContext(0),
+  access: createContext(0),
+};
+
+export function useLiveVersion(scope: LiveScope = 'state') {
+  return useContext(versions[scope]);
 }
 
 export function LiveUpdates({ children, onExpired }: { children: ReactNode; onExpired: () => void }) {
-  const [version, setVersion] = useState(0);
+  const [version, setVersion] = useState({ state: 0, activity: 0, board: 0, access: 0 });
 
   useEffect(() => {
     const seen = new Set<string>();
+    const pending = new Set<RefreshHint>();
     let source: EventSource | undefined;
     let refreshTimer: number | undefined;
     let retryTimer: number | undefined;
     let checking = false;
     let disposed = false;
 
-    function refresh() {
+    function refresh(hint: RefreshHint) {
+      pending.add(hint);
       if (refreshTimer !== undefined) return;
       refreshTimer = window.setTimeout(() => {
         refreshTimer = undefined;
-        if (!disposed) setVersion((current) => current + 1);
+        const access = pending.has('access');
+        const board = access || pending.has('board');
+        const state = board || pending.has('handoff');
+        pending.clear();
+        if (!disposed) setVersion((current) => ({
+          state: current.state + Number(state),
+          activity: current.activity + 1,
+          board: current.board + Number(board),
+          access: current.access + Number(access),
+        }));
       }, 100);
     }
 
     function connect() {
       const connection = new EventSource('/api/v1/events');
       source = connection;
-      connection.onopen = refresh;
-      connection.addEventListener('refresh', (message: MessageEvent) => {
+      connection.onopen = () => refresh('access');
+      connection.addEventListener('refresh', (message: MessageEvent<string>) => {
         const id = message.lastEventId;
         if (id && seen.has(id)) return;
         if (id) {
@@ -38,7 +57,8 @@ export function LiveUpdates({ children, onExpired }: { children: ReactNode; onEx
           const oldest = seen.values().next().value;
           if (seen.size > 256 && oldest) seen.delete(oldest);
         }
-        refresh();
+        const hint = message.data;
+        refresh(hint === 'board' || hint === 'handoff' || hint === 'message' ? hint : 'access');
       });
       connection.onerror = async () => {
         if (disposed || checking) return;
@@ -69,5 +89,11 @@ export function LiveUpdates({ children, onExpired }: { children: ReactNode; onEx
     };
   }, [onExpired]);
 
-  return <LiveVersion.Provider value={version}>{children}</LiveVersion.Provider>;
+  return <versions.state.Provider value={version.state}>
+    <versions.activity.Provider value={version.activity}>
+      <versions.board.Provider value={version.board}>
+        <versions.access.Provider value={version.access}>{children}</versions.access.Provider>
+      </versions.board.Provider>
+    </versions.activity.Provider>
+  </versions.state.Provider>;
 }

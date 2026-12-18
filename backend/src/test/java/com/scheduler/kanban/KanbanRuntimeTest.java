@@ -712,8 +712,8 @@ class KanbanRuntimeTest {
             try (var engineeringStream = new RefreshStream(engineer); var qaStream = new RefreshStream(qa)) {
                 String card = releaseCard(engineer, fixture);
                 UUID foreign = outboxEvent("CARD_CREATED", UUID.fromString(card.substring("/cards/".length())));
-                assertThat(engineeringStream.waitFor(foreign, 5000)).isTrue();
-                assertThat(qaStream.waitFor(foreign, 650)).isFalse();
+                assertThat(engineeringStream.waitFor(foreign, 5000)).isEqualTo("board");
+                assertThat(qaStream.waitFor(foreign, 650)).isNull();
                 assertThat(qa.get("/notifications").body()).doesNotContain(foreign.toString());
                 assertThat(qa.send("POST", "/notifications/" + foreign + "/read", null).statusCode()).isEqualTo(404);
 
@@ -723,8 +723,8 @@ class KanbanRuntimeTest {
                         Map.of("expectedVersion", version(engineer, "/handoff-drafts/" + id)), commandKey()), 200);
                 assertThat(published).isEqualTo(id);
                 UUID publication = outboxEvent("HANDOFF_PUBLISHED", UUID.fromString(id));
-                assertThat(qaStream.waitFor(publication, 5000)).isTrue();
-                assertThat(engineeringStream.waitFor(publication, 5000)).isTrue();
+                assertThat(qaStream.waitFor(publication, 5000)).isEqualTo("handoff");
+                assertThat(engineeringStream.waitFor(publication, 5000)).isEqualTo("handoff");
                 var notification = notification(qa, publication);
                 assertThat(notification.path("title").asText()).isEqualTo("Week 6 shared review");
                 assertThat(notification.path("handoffId").asText()).isEqualTo(id);
@@ -745,8 +745,8 @@ class KanbanRuntimeTest {
                 jdbc.sql("UPDATE outbox_events SET available_at = clock_timestamp() WHERE id = :id")
                         .param("id", queued).update();
 
-                assertThat(engineeringStream.waitFor(queued, 5000)).isTrue();
-                assertThat(qaStream.waitFor(queued, 650)).isFalse();
+                assertThat(engineeringStream.waitFor(queued, 5000)).isEqualTo("message");
+                assertThat(qaStream.waitFor(queued, 650)).isNull();
                 assertThat(qa.status(handoff)).isEqualTo(404);
                 assertThat(qa.get("/notifications").body()).doesNotContain(publication.toString(), id, "Week 6 shared review");
                 assertThat(qa.send("POST", "/notifications/" + publication + "/read", null).statusCode()).isEqualTo(404);
@@ -877,16 +877,16 @@ class KanbanRuntimeTest {
             }
         }
 
-        private boolean waitFor(UUID id, long timeoutMs) throws InterruptedException {
+        private String waitFor(UUID id, long timeoutMs) throws InterruptedException {
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
             long remaining;
             while ((remaining = deadline - System.nanoTime()) > 0) {
                 Frame frame = frames.poll(remaining, TimeUnit.NANOSECONDS);
                 if (frame == null) break;
-                assertThat(frame.data()).isEqualTo("refresh");
-                if (frame.id().equals(id.toString())) return true;
+                assertThat(frame.data()).isIn("board", "handoff", "message", "access");
+                if (frame.id().equals(id.toString())) return frame.data();
             }
-            return false;
+            return null;
         }
 
         @Override

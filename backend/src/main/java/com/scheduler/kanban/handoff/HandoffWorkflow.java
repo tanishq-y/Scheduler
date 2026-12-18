@@ -143,9 +143,10 @@ class HandoffWorkflow {
         if (accept) {
             jdbc.sql("""
                     UPDATE handoffs SET committed_proposal_id = :proposal,
-                        status = CASE WHEN status = 'AWAITING_AGREEMENT' THEN 'IN_PROGRESS' ELSE status END,
+                        status = :status,
                         updated_at = clock_timestamp(), version = version + 1 WHERE id = :id
-                    """).param("proposal", proposal).param("id", id).update();
+                    """).param("proposal", proposal).param("id", id)
+                    .param("status", handoff.status().afterDeadlineAgreement().name()).update();
         } else {
             touch(id);
         }

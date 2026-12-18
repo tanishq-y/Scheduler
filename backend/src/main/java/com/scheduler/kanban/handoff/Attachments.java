@@ -267,7 +267,7 @@ class Attachments {
 
     private void requireEvidenceWriter(UUID actor, Row handoff) {
         if (access.sharedSide(actor, handoff) != Side.FULFILLER) throw forbidden();
-        if (handoff.status() != Status.IN_PROGRESS && handoff.status() != Status.IN_REVIEW) {
+        if (!handoff.status().acceptsEvidence()) {
             throw conflict("EVIDENCE_NOT_OPEN", "Evidence can be uploaded after the deadline is agreed and before the handoff closes.");
         }
     }

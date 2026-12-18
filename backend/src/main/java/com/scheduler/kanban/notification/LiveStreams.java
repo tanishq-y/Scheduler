@@ -2,7 +2,8 @@ package com.scheduler.kanban.notification;
 
 import java.io.IOException;
 import java.time.Duration;
-import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -35,14 +36,26 @@ class LiveStreams {
 
     void refresh(UUID event) {
         if (connections.isEmpty()) return;
-        List<UUID> recipients = jdbc.sql("""
-                SELECT n.recipient_id FROM notifications n JOIN outbox_audience_members a
+        Map<UUID, String> scopesByRecipient = new HashMap<>();
+        jdbc.sql("""
+                SELECT n.recipient_id, CASE
+                    WHEN e.recipient_id IS NOT NULL OR e.event_type IN ('BOARD_MEMBERSHIP_CHANGED',
+                        'WORKSPACE_MEMBERSHIP_CHANGED') THEN 'access'
+                    WHEN e.handoff_id IS NOT NULL AND e.event_type = 'MESSAGE_POSTED' THEN 'message'
+                    WHEN e.handoff_id IS NOT NULL OR e.event_type = 'HANDOFF_ROUTES_CHANGED' THEN 'handoff'
+                    ELSE 'board'
+                END AS scope
+                FROM notifications n JOIN outbox_audience_members a
                     ON a.event_id = n.event_id AND a.recipient_id = n.recipient_id
+                JOIN outbox_events e ON e.id = n.event_id
                 WHERE n.event_id = :id
-                """).param("id", event).query(UUID.class).list();
+                """).param("id", event).query(rs -> {
+                    scopesByRecipient.put(rs.getObject("recipient_id", UUID.class), rs.getString("scope"));
+                });
         for (Connection connection : connections) {
-            if (recipients.contains(connection.account()) && valid(connection, event)) {
-                send(connection, SseEmitter.event().name("refresh").id(event.toString()).data("refresh"));
+            String scope = scopesByRecipient.get(connection.account());
+            if (scope != null && valid(connection, event)) {
+                send(connection, SseEmitter.event().name("refresh").id(event.toString()).data(scope));
             }
         }
     }
