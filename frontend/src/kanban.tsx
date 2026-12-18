@@ -28,6 +28,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
   const [error, setError] = useState('');
   const [history, setHistory] = useState(false);
   const [moving, setMoving] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const dragged = useRef('');
   const pending = useRef(false);
   const query = useRef('');
@@ -77,7 +78,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
       await send('/cards/' + card.id + '/move', { columnId, beforeId, expectedVersion: card.version });
     } catch (failure) {
       setSnapshot(accessLost(failure) ? undefined : saved);
-      setError(errorMessage(failure));
+      throw failure;
     } finally {
       try {
         await load();
@@ -96,12 +97,18 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
     event.stopPropagation();
     const card = snapshot?.cards.find((entry) => entry.id === dragged.current);
     dragged.current = '';
-    if (card) void move(card, column.id, before);
+    if (card) void move(card, column.id, before).catch((failure: unknown) => setError(errorMessage(failure)));
+  }
+
+  function closeCard() {
+    setSelected('');
+    const trigger = document.getElementById('open-card-' + selected) ?? heading.current;
+    trigger?.focus();
   }
 
   return <section className="panel kanban">
     <div className="board-heading">
-      <h2>{snapshot.board.title}</h2>
+      <h2 ref={heading} tabIndex={-1}>{snapshot.board.title}</h2>
       <button type="button" className="text-button" onClick={() => { setError(''); void load().catch((failure) => setError(errorMessage(failure))); }}>Refresh board</button>
     </div>
     {error && <p role="alert" className="error">{error}</p>}
@@ -144,7 +151,8 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
           }}
           onDragEnd={() => { dragged.current = ''; }}
           onDrop={snapshot.canWrite ? (event) => drop(event, column, card.id) : undefined}>
-          <button type="button" className="nav-button" onClick={() => setSelected(card.id)}>{card.title}</button>
+          <button id={'open-card-' + card.id} type="button" className="nav-button" aria-expanded={selected === card.id}
+            onClick={() => setSelected(card.id)}>{card.title}</button>
           <p className="muted">{priorityText(card.priority)}{card.dueDate ? ' · Due ' + card.dueDate : ''}</p>
           {card.assigneeId && <p className="muted">{snapshot.assignees.find((user) => user.id === card.assigneeId)?.email ?? 'Previous assignee'}</p>}
           {card.labelIds.length > 0 && <div className="card-tags">{snapshot.labels.filter((label) => card.labelIds.includes(label.id))
@@ -161,7 +169,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
       </section>)}
     </div>
     {selected && <CardDetail key={selected} id={selected} snapshot={snapshot} revision={revision + handoffRevision}
-      onClose={() => setSelected('')} onSave={load} move={move} moving={moving} openHandoff={openHandoff} />}
+      onClose={closeCard} onSave={load} move={move} moving={moving} openHandoff={openHandoff} />}
     {snapshot.canManage && <BoardSettings path={path} snapshot={snapshot} boards={boards}
       refresh={load} onDirectoryChange={onDirectoryChange} />}
     <button type="button" className="text-button" aria-expanded={history} onClick={() => setHistory(!history)}>Board activity</button>

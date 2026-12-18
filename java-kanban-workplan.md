@@ -101,6 +101,8 @@ See the [release runbook and test matrix](java-kanban-release-runbook.md) and th
 4. Summarize the three technical examples you can explain in an interview: resource-level authorization, transaction and revision handling, and post-commit notification delivery. Link the design and decision documents from the README.
 5. Tag the release after a final run. Move candidate extensions into the backlog. If time runs short, defer extra filters, polish, and reminder email features before touching privacy, version checks, card gates, or the demo tests.
 
+[Portfolio walkthrough](docs/demo/README.md) · [Week 8 verification log](java-kanban-progress.md#week-8--demo-and-portfolio-release)
+
 ## Release acceptance sequence
 
 | Scenario | Proof to capture |
@@ -111,3 +113,10 @@ See the [release runbook and test matrix](java-kanban-release-runbook.md) and th
 | Approval really controls movement | Before acceptance, a direct move request fails. After acceptance, a user can move the card. A second unresolved gate still blocks movement. |
 | Events and permissions survive failure | The inbox recovers after a restart, replay creates one notification, and retired permissions stop protected delivery. |
 | A reviewer can run the project | A fresh checkout follows the README to reach the same scenario with seeded accounts. |
+
+## Backlog
+
+- Test additional board filters with pilot users before adding them to the board toolbar.
+- Define reminder recipients, quiet hours, and delivery limits before adding reminder emails.
+- Consider configurable workflows or additional approval roles after the two-board pilot shows a concrete need.
+- Review recursive card dependencies, cross-workspace handoffs, and broader reporting as separate feature proposals.

@@ -181,6 +181,14 @@ The paired archives remain in `release-backup-message-refresh` under the rehears
 
 **Week 7 exit.** The final image passed HTTPS staging, the two-board browser walkthrough, and paired recovery. Both performance targets passed in the final pilot. The previous message-specific run measured a 2.41-second update immediately after the board-read burst.
 
-## Next decisions by phase
+## Week 8 · Demo and portfolio release
 
-- **Week 8** Rehearse from a clean checkout, capture the demo sequence, and assemble the portfolio package.
+| Check | Result |
+| --- | --- |
+| Demo polish | Opening card details sends keyboard focus to the heading, and closing the panel returns focus to the card. A blocked keyboard move shows the gate explanation beside the move controls. At a 390 px touch viewport, the card opens and horizontal scrolling stays within the columns. |
+| Fresh checkout | Installed the frontend dependencies and ran type checking and the production build from a fresh release checkout. All 14 Maven tests passed, including 12 PostgreSQL-backed integration tests. Built the isolated HTTPS stack from the same checkout with new Compose volumes. |
+| Two-board walkthrough | Verified private card, comment, and file access, Friday and Monday negotiation, stale v1 rejection, exact v2 acceptance, a blocked keyboard move with a second gate, and a successful move after cancellation recovery. Connected revocation hid the shared view and stopped protected delivery. HTTPS invitations, password reset links, and secure session cookies passed. |
+| Restart and replay | Committed a message while the notification worker was paused. QA reconnected after Compose recreated the app, and replay left exactly one inbox entry. The release database recorded all seven migrations and [HTTPS readiness](https://127.0.0.1:18643/actuator/health/readiness) returned `200 UP`. |
+| Portfolio package | The [README](README.md) explains setup, roles, migrations, seeding, tests, and three implementation examples. The [demo walkthrough](docs/demo/README.md) contains eight screenshots of the fictional proof sequence. Candidate extensions are in the [backlog](java-kanban-workplan.md#backlog). |
+
+**Week 8 exit.** The `v0.1.0` release passed the final run on [local HTTPS staging](https://127.0.0.1:18643/). The walkthrough and screenshots use fictional accounts and evidence from the Compose demo.

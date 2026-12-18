@@ -30,6 +30,8 @@ docker compose @stage ps
 
 Sign in with the demo password from the staging environment file. Use separate browser profiles for Asha and Ravi, and trust the rehearsal CA for the profile you use. Dev configures routes and Meera exercises read-only Engineering access. The generated email links target the HTTPS staging origin.
 
+The Week 8 portfolio rehearsal used Compose project `scheduler-week8-release`, HTTPS port `18643`, and Mailpit port `18225`. Its local settings are in `$env:TEMP\Scheduler-Week8-Release\release.env`. The [portfolio walkthrough](docs/demo/README.md) records the demo flow.
+
 ### Restart and diagnose
 
 - Use `docker compose @stage up --detach --wait app proxy` to bring back the app and proxy with the staged image. Use `docker compose @stage restart app` to rehearse an application restart. Verify external HTTPS readiness and a live event in an already-open browser.

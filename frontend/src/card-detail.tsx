@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { errorMessage, get, send } from './api';
 import { ActionForm, field } from './forms';
 import { CardAttachments } from './attachments';
@@ -23,6 +23,9 @@ export function CardDetail({ id, snapshot, revision, onClose, onSave, move, movi
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [history, setHistory] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => { heading.current?.focus(); }, []);
 
   useEffect(() => {
     let current = true;
@@ -42,7 +45,7 @@ export function CardDetail({ id, snapshot, revision, onClose, onSave, move, movi
 
   return <section className="panel card-detail" aria-label="Card detail">
     <div className="board-heading">
-      <h2>{card?.title ?? 'Card detail'}</h2>
+      <h2 ref={heading} tabIndex={-1}>{card?.title ?? snapshot.cards.find((entry) => entry.id === id)?.title ?? 'Card detail'}</h2>
       <button type="button" className="text-button" onClick={onClose}>Close card</button>
     </div>
     {error && <p role="alert" className="error">{error}</p>}
