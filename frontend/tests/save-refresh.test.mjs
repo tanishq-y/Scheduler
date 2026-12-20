@@ -11,6 +11,8 @@ const todo = { id: 'todo', title: 'To do', category: 'TODO' };
 const active = { id: 'active', title: 'In progress', category: 'ACTIVE' };
 const title = 'Synthetic QA-02 card';
 const body = 'Synthetic QA-02 comment';
+const secondTitle = 'Another synthetic card';
+const handoffTitle = 'Synthetic draft';
 const email = 'asha@example.test';
 const page = (items = []) => ({ items, next: null });
 
@@ -31,17 +33,41 @@ async function start(t) {
   const { document } = window;
   const server = {
     card: { id: 'fixture', columnId: todo.id, title, description: '', priority: 'NORMAL', labelIds: [], version: 0 },
+    secondCard: { id: 'second', columnId: todo.id, title: secondTitle, description: '', priority: 'NORMAL', labelIds: [], version: 0 },
+    draft: { id: 'draft', routeId: 'route', routeAlias: 'Engineering to QA', title: handoffTitle,
+      brief: 'Original brief', deadline: '2030-01-04T17:00:00+05:30', timeZone: 'Asia/Kolkata', reason: 'Original reason', version: 0 },
     comments: [],
     moves: 0,
     posts: 0,
+    edits: [],
+    confirmations: 0,
+    approveLeave: false,
+    failBoardDirectory: false,
     boardReads: 0,
     failBoard: false,
     failComments: false,
     outcome: 'saved',
     waitForWrite: undefined,
   };
-  window.EventSource = class {
-    addEventListener() {}
+  window.confirm = () => {
+    server.confirmations += 1;
+    return server.approveLeave;
+  };
+  function patch(key, input) {
+    const { expectedVersion, ...fields } = JSON.parse(input);
+    server.edits.push({ key, expectedVersion });
+    if (server[key].version !== expectedVersion) {
+      return json({ code: 'STALE_VERSION', message: 'This item changed. Reload it and try again.' }, 409);
+    }
+    server[key] = { ...server[key], ...fields, version: expectedVersion + 1 };
+    return json(server[key]);
+  }
+  let stream;
+  window.EventSource = class extends window.EventTarget {
+    constructor() {
+      super();
+      stream = this;
+    }
     close() {}
   };
   window.fetch = async (url, options = {}) => {
@@ -50,7 +76,8 @@ async function start(t) {
       case '/session': return json({ email });
       case '/csrf': return json({ headerName: 'X-CSRF-TOKEN', token: 'test' });
       case '/workspaces': return json([{ id: 'pilot', role: 'MEMBER', timeZone: 'UTC', name: 'Release Pilot' }]);
-      case '/workspaces/pilot/boards': return json([board]);
+      case '/workspaces/pilot/boards':
+        return server.failBoardDirectory ? json({ message: 'Board directory unavailable.' }, 503) : json([board]);
       case '/workspaces/pilot/handoffs': return json(page());
       case '/notifications': return json({ ...page(), unreadCount: 0 });
       case '/boards/engineering': return json(board);
@@ -58,11 +85,20 @@ async function start(t) {
         server.boardReads += 1;
         return server.failBoard
           ? json({ code: 'UNAVAILABLE', message: 'Board refresh unavailable.' }, 503)
-          : json({ board, canWrite: true, columns: [todo, active], cards: [server.card], labels: [], assignees: [] });
-      case '/cards/fixture': return json(server.card);
+          : json({ board, canWrite: true, columns: [todo, active], cards: [server.card, server.secondCard], labels: [], assignees: [] });
+      case '/cards/fixture': return options.method === 'PATCH' ? patch('card', options.body) : json(server.card);
+      case '/cards/second': return json(server.secondCard);
       case '/cards/fixture/attachments': return json([]);
+      case '/cards/second/attachments': return json([]);
       case '/cards/fixture/handoff-gates': return json({ blockingCount: 0, gates: [] });
+      case '/cards/second/handoff-gates': return json({ blockingCount: 0, gates: [] });
       case '/cards/fixture/activity': return json(page());
+      case '/cards/second/activity':
+      case '/cards/second/comments': return json(page());
+      case '/boards/engineering/handoff-routes': return json([{ id: 'route', alias: 'Engineering to QA' }]);
+      case '/boards/engineering/handoff-drafts': return json([server.draft]);
+      case '/handoff-drafts/draft': return options.method === 'PATCH' ? patch('draft', options.body) : json(server.draft);
+      case '/handoff-drafts/draft/attachments': return json([]);
       case '/cards/fixture/move':
         server.moves += 1;
         await server.waitForWrite;
@@ -102,11 +138,23 @@ async function start(t) {
     columnSelect.value = active.id;
     columnSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
   }
+  function change(input, value) {
+    const { set } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value');
+    set.call(input, value);
+    input.dispatchEvent(new window.Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+  }
   function setComment() {
-    const input = document.querySelector('textarea[name=body]');
-    const { set } = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
-    set.call(input, body);
-    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    change(document.querySelector('textarea[name=body]'), body);
+  }
+  function incoming(data) {
+    stream.dispatchEvent(new window.MessageEvent('refresh', { data }));
+  }
+  async function openDraft() {
+    [...document.querySelectorAll('summary')].find(entry => entry.textContent === 'Draft a handoff').parentElement.open = true;
+    await reaches(() => button('Preview ' + handoffTitle), 'The draft should appear');
+    button('Preview ' + handoffTitle).click();
+    await reaches(() => button('Update preview'), 'The existing draft should open');
+    [...document.querySelectorAll('summary')].find(entry => entry.textContent === 'Edit draft').parentElement.open = true;
   }
 
   window.eval(app);
@@ -115,7 +163,7 @@ async function start(t) {
   await reaches(() => button(title), 'The card should appear');
   openCard();
   await reaches(() => button('Move card') && button('Post comment') && text().includes('No comments yet.'), 'Card controls should load');
-  return { window, document, server, button, text, reaches, column, moveCard, setComment };
+  return { window, document, server, button, text, reaches, column, moveCard, setComment, change, incoming, openDraft };
 }
 
 test('a confirmed move stays visible when the board refresh fails', async t => {
@@ -216,4 +264,115 @@ test('an uncertain comment requires a read before another write and blocks dupli
   await reaches(() => button('Post as new comment'), 'Offer another write only after reloading comments');
   assert.equal([...document.querySelectorAll('.comment-body')].filter(item => item.textContent === body).length, 1);
   assert.equal(server.posts, 1);
+});
+
+test('an incoming card update preserves one editor and blocks an unreviewed overwrite', async t => {
+  const { document, server, button, reaches, change, incoming } = await start(t);
+  const input = () => document.querySelector('[aria-label="Card detail"] input[name=title]');
+  change(input(), 'My unsaved card title');
+  server.card = { ...server.card, title: 'Saved by another session', description: 'Another session also changed the description', version: 1 };
+  incoming('board');
+  await reaches(() => document.querySelector('[aria-label="Card detail"] h2').textContent === server.card.title, 'The card should receive the new server version');
+  assert.equal(document.querySelectorAll('[aria-label="Card detail"] input[name=title]').length, 1);
+  assert.equal(input().value, 'My unsaved card title');
+  assert.ok(button('Save card').matches(':disabled'));
+  const comparison = button('Reapply my edits').closest('details');
+  comparison.open = true;
+  assert.ok(comparison.textContent.includes('Saved by another session'));
+  assert.ok(comparison.textContent.includes('My unsaved card title'));
+  assert.equal(server.edits.length, 0);
+  button('Reapply my edits').click();
+  await reaches(() => !button('Save card').disabled, 'Permit saving after explicit reapplication');
+  assert.equal(document.querySelector('[aria-label="Card detail"] textarea[name=description]').value, server.card.description);
+  button('Save card').click();
+  await reaches(() => document.body.textContent.includes('Card saved.'), 'The reviewed card edit should save');
+  assert.equal(server.card.title, 'My unsaved card title');
+  assert.equal(server.card.description, 'Another session also changed the description');
+  assert.equal(server.card.version, 2);
+  assert.deepEqual(server.edits, [{ key: 'card', expectedVersion: 1 }]);
+  assert.equal(button('Discard edits'), undefined);
+});
+
+test('an incoming handoff update preserves the private brief and reason', async t => {
+  const { document, server, button, reaches, change, incoming, openDraft } = await start(t);
+  await openDraft();
+  const edit = name => document.querySelector('.handoff-setting [name=' + name + ']');
+  change(edit('brief'), 'My unsaved brief');
+  change(edit('reason'), 'My unsaved reason');
+  server.draft = { ...server.draft, title: 'Saved handoff title', brief: 'Saved brief from another session',
+    reason: 'Saved reason', version: 1, deadline: '2030-01-05T12:30:00+05:30' };
+  incoming('handoff');
+  await reaches(() => document.body.textContent.includes(server.draft.brief), 'The shared preview should receive the new server version');
+  assert.equal(edit('brief').value, 'My unsaved brief');
+  assert.equal(edit('reason').value, 'My unsaved reason');
+  assert.ok(button('Update preview').disabled);
+  assert.ok(button('Publish handoff').disabled);
+  button('Reapply my edits').closest('details').open = true;
+  button('Reapply my edits').click();
+  await reaches(() => !button('Update preview').disabled, 'Allow the reviewed handoff edit');
+  button('Update preview').click();
+  await reaches(() => document.body.textContent.includes('Draft saved.'), 'The reviewed handoff should save');
+  assert.equal(server.draft.brief, 'My unsaved brief');
+  assert.equal(server.draft.reason, 'My unsaved reason');
+  assert.equal(server.draft.title, 'Saved handoff title');
+  assert.equal(server.draft.deadline, '2030-01-05T12:30:00+05:30');
+  assert.equal(server.draft.timeZone, 'Asia/Kolkata');
+  assert.deepEqual(server.edits, [{ key: 'draft', expectedVersion: 1 }]);
+});
+
+test('a clean card and a clean handoff follow incoming versions', async t => {
+  const { document, server, reaches, incoming, openDraft, text } = await start(t);
+  await openDraft();
+  server.card = { ...server.card, description: 'Server card description', version: 1 };
+  server.draft = { ...server.draft, brief: 'Server handoff brief', version: 1 };
+  incoming('board');
+  await reaches(() => document.querySelector('textarea[name=description]').value === server.card.description
+    && document.querySelector('.handoff-setting textarea[name=brief]').value === server.draft.brief,
+  'Both clean forms should take the new values');
+  assert.ok(!text().includes('Updated by a teammate.'));
+  assert.equal(server.confirmations, 0);
+});
+
+test('leaving an edited card prompts before switching items or closing', async t => {
+  const { window, document, server, button, reaches, change } = await start(t);
+  const titleField = () => document.querySelector('[aria-label="Card detail"] input[name=title]');
+  change(titleField(), 'Keep typing this title');
+  await reaches(() => button('Discard edits'), 'Set the dirty navigation guard');
+  assert.equal(window.dispatchEvent(new window.Event('beforeunload', { cancelable: true })), false);
+  button(secondTitle).click();
+  button('Close card').click();
+  assert.equal(server.confirmations, 2);
+  assert.equal(titleField().value, 'Keep typing this title');
+  server.approveLeave = true;
+  button(secondTitle).click();
+  await reaches(() => titleField()?.value === secondTitle, 'Accept the discard and open the other card');
+  assert.equal(window.dispatchEvent(new window.Event('beforeunload', { cancelable: true })), true);
+  button(title).click();
+  await reaches(() => titleField()?.value === title, 'Return to the saved title');
+});
+
+test('a stale save uses the original version and keeps the draft for comparison', async t => {
+  const { document, server, button, reaches, change, text } = await start(t);
+  const input = document.querySelector('[aria-label="Card detail"] input[name=title]');
+  change(input, 'My unsaved title before conflicting save');
+  server.card = { ...server.card, title: 'Newer committed title', version: 1 };
+  button('Save card').click();
+  await reaches(() => text().includes('Updated by a teammate.'), 'Reload the conflict after the server rejects the original version');
+  assert.deepEqual(server.edits, [{ key: 'card', expectedVersion: 0 }]);
+  assert.equal(server.card.title, 'Newer committed title');
+  assert.equal(input.value, 'My unsaved title before conflicting save');
+  assert.ok(button('Save card').disabled);
+  button('Discard edits').click();
+  await reaches(() => input.value === 'Newer committed title', 'Explicit discard should restore the saved title');
+});
+
+test('a temporary board directory failure keeps the editor mounted', async t => {
+  const { document, server, reaches, change, incoming, text } = await start(t);
+  const description = document.querySelector('textarea[name=description]');
+  change(description, 'Unsaved even when the board list cannot refresh');
+  server.failBoardDirectory = true;
+  incoming('board');
+  await reaches(() => text().includes('Board directory unavailable.'), 'Show the directory refresh failure');
+  assert.equal(document.querySelector('textarea[name=description]'), description);
+  assert.equal(description.value, 'Unsaved even when the board list cannot refresh');
 });

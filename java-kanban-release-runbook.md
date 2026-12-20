@@ -81,6 +81,12 @@ Run `npm --prefix frontend test` to exercise a failed refresh after a committed 
 
 If a confirmed write displays **Saved. Couldn’t refresh the board.**, choose **Refresh board**. If the result of posting a comment is unclear, choose **Refresh comments** and check the list for the comment before posting again.
 
+### Verify unsaved edits during updates
+
+Open the same synthetic Engineering card in two authorized sessions. Type a change in the first session and save an overlapping change plus a separate field in the second. In the first session, verify the typed value survives the update and **Save card** is disabled while the conflict is open. Open **Compare with saved values**, check both sets of values, and choose **Reapply my edits**. Verify that fields you did not edit take their latest saved values before saving.
+
+Repeat with an unpublished handoff in two sessions for its requester. Use **Reload draft** to fetch the saved values if needed. Confirm the preview displays the saved revision while the editor retains the typed values and publishing waits for the edit to be saved or discarded. To exit an edited card or switch items, verify that canceling the discard prompt keeps the editor open.
+
 ### Set up Resend on Railway
 
 1. Add a domain or subdomain you control in Resend. Add the DNS records Resend provides and wait for the domain to verify. For a personal test or initial owner transfer, `onboarding@resend.dev` can send to the email address on your Resend account. Use a verified domain to invite other users. [Resend domain verification](https://resend.com/docs/dashboard/domains/introduction) · [Resend test sender](https://resend.com/docs/guides/neon-integration)

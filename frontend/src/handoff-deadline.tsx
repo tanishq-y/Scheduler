@@ -3,14 +3,14 @@ import type { Deadline } from './handoff-data';
 
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
-function localValue(deadline: string) {
+export function localDeadline(deadline: string) {
   const instant = new Date(deadline);
   return new Date(instant.getTime() - instant.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
 export function readDeadline(data: FormData, saved?: Deadline): Deadline {
   const value = field(data, 'deadline');
-  if (saved && value === localValue(saved.deadline)) {
+  if (saved && value === localDeadline(saved.deadline)) {
     return { deadline: saved.deadline, timeZone: saved.timeZone, reason: field(data, 'reason') };
   }
   return {
@@ -20,10 +20,16 @@ export function readDeadline(data: FormData, saved?: Deadline): Deadline {
   };
 }
 
-export function DeadlineFields({ saved }: { saved?: Deadline }) {
-  const local = saved ? localValue(saved.deadline) : undefined;
+export function DeadlineFields({ saved, edit }: {
+  saved?: Deadline;
+  edit?: { values: { deadline: string; reason: string }; change: (field: 'deadline' | 'reason', value: string) => void };
+}) {
+  const local = saved ? localDeadline(saved.deadline) : undefined;
   return <>
-    <label>Deadline in {localZone}<input type="datetime-local" name="deadline" required defaultValue={local} /></label>
-    <label>Reason<textarea name="reason" maxLength={1000} defaultValue={saved?.reason} /></label>
+    <label>Deadline in {localZone}<input type="datetime-local" name="deadline" required
+      value={edit?.values.deadline} defaultValue={edit ? undefined : local}
+      onChange={edit && ((event) => edit.change('deadline', event.target.value))} /></label>
+    <label>Reason<textarea name="reason" maxLength={1000} value={edit?.values.reason}
+      defaultValue={edit ? undefined : saved?.reason} onChange={edit && ((event) => edit.change('reason', event.target.value))} /></label>
   </>;
 }

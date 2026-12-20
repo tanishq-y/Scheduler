@@ -5,13 +5,15 @@ export function field(data: FormData, name: string) {
   return String(data.get(name) ?? '');
 }
 
-export function ActionForm({ children, label, action, className, resetOnSuccess, disabled }: {
+export function ActionForm({ children, label, action, className, resetOnSuccess, disabled, submitDisabled, confirmSubmit }: {
   children?: ReactNode;
   label: string;
   action: (data: FormData) => Promise<void | string>;
   className?: string;
   resetOnSuccess?: boolean;
   disabled?: boolean;
+  submitDisabled?: boolean;
+  confirmSubmit?: () => boolean;
 }) {
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -20,7 +22,7 @@ export function ActionForm({ children, label, action, className, resetOnSuccess,
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || submitting.current) return;
+    if (disabled || submitDisabled || submitting.current || confirmSubmit?.() === false) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     submitting.current = true;
@@ -42,7 +44,7 @@ export function ActionForm({ children, label, action, className, resetOnSuccess,
     <form className={className} onSubmit={submit}>
       <fieldset disabled={busy || disabled}>
         {children}
-        <button type="submit">{label}</button>
+        <button type="submit" disabled={submitDisabled}>{label}</button>
       </fieldset>
       {failure && <p className="error" role="alert">{failure}</p>}
       {success && <p className="success" role="status">{success}</p>}

@@ -4,6 +4,7 @@ import { ApiError, errorMessage, get, send, type Session } from './api';
 import { Directory } from './directory';
 import { AcceptInvite, RequestReset, ResetPassword, SignIn } from './identity';
 import { LiveUpdates } from './live-updates';
+import { confirmDiscardEdits } from './versioned-edit';
 import './styles.css';
 
 const url = new URL(window.location.href);
@@ -42,6 +43,7 @@ function App() {
   }
 
   async function signOut() {
+    if (!confirmDiscardEdits()) return;
     setFailure('');
     try {
       await send('/session/logout');

@@ -111,6 +111,11 @@ button:disabled { opacity: 0.65; cursor: wait; }
 .card-label-options label { display: inline-flex; align-items: center; }
 .card-detail { margin: 0.85rem 0; }
 .card-detail textarea { min-height: 5rem; }
+.edit-conflict { border: 1px solid #dce2ea; border-radius: 0.5rem; padding: 0.65rem; }
+.edit-conflict dl > div { border-top: 1px solid #e5e9ef; padding-block: 0.5rem; }
+.edit-conflict dt { font-weight: 600; }
+.edit-conflict dd { margin: 0.25rem 0 0; }
+.edit-conflict dd p { margin: 0.2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 textarea { font: inherit; border: 1px solid #9eabbc; border-radius: 0.4rem; padding: 0.6rem; resize: vertical; }
 .card-readonly, .comment-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .card-discussion, .board-settings, .column-settings { margin-top: 1rem; }

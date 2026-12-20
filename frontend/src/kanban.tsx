@@ -5,6 +5,7 @@ import { BoardHistory, HistoryAuthor } from './board-history';
 import { CardDetail } from './card-detail';
 import { ActionForm, field } from './forms';
 import { useLiveVersion } from './live-updates';
+import { confirmDiscardEdits } from './versioned-edit';
 
 type BoardChoice = { id: string; title: string };
 type MovePreview = {
@@ -193,7 +194,9 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
           onDragEnd={() => { dragged.current = ''; }}
           onDrop={snapshot.canWrite ? (event) => drop(event, column, card.id) : undefined}>
           <button id={'open-card-' + card.id} type="button" className="nav-button" aria-expanded={selected === card.id}
-            onClick={() => setSelected(card.id)}>{card.title}</button>
+            onClick={() => {
+              if (card.id !== selected && confirmDiscardEdits('/cards/' + selected)) setSelected(card.id);
+            }}>{card.title}</button>
           <p className="muted">{priorityText(card.priority)}{card.dueDate ? ' · Due ' + card.dueDate : ''}</p>
           {card.assigneeId && <p className="muted">{snapshot.assignees.find((user) => user.id === card.assigneeId)?.email ?? 'Previous assignee'}</p>}
           {card.labelIds.length > 0 && <div className="card-tags">{snapshot.labels.filter((label) => card.labelIds.includes(label.id))
