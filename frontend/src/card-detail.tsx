@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { errorMessage, get, send } from './api';
+import { errorMessage, get, send, writeRejected } from './api';
 import { ActionForm, field } from './forms';
 import { CardAttachments } from './attachments';
 import { CardGates } from './card-gates';
@@ -8,12 +8,13 @@ import { priorityText, type Activity, type Card, type Comment, type MoveCard, ty
 
 export const priorities: Priority[] = ['LOW', 'NORMAL', 'HIGH', 'URGENT'];
 
-export function CardDetail({ id, snapshot, revision, onClose, onSave, move, moving, openHandoff }: {
+export function CardDetail({ id, snapshot, revision, onClose, onSave, refreshAfterSave, move, moving, openHandoff }: {
   id: string;
   snapshot: Snapshot;
   revision: number;
   onClose: () => void;
   onSave: () => Promise<void>;
+  refreshAfterSave: () => Promise<void>;
   move: MoveCard;
   moving: boolean;
   openHandoff: (id: string) => void;
@@ -107,16 +108,8 @@ export function CardDetail({ id, snapshot, revision, onClose, onSave, move, movi
         <CardGates path={path} revision={revision} canManage={snapshot.canManage}
           canAttach={snapshot.canWrite && !card.archived && snapshot.columns.some((column) =>
             column.id === card.columnId && column.category === 'TODO')} openHandoff={openHandoff} />
-        <h3>Comments</h3>
-        <BoardHistory<Comment> path={path + '/comments'} version={history} empty="No comments yet." render={(comment) => <>
-          <HistoryAuthor name={comment.author} at={comment.createdAt} />
-          <p className="comment-body">{comment.body}</p>
-        </>} />
-        {snapshot.canWrite && !card.archived && <ActionForm label="Post comment" resetOnSuccess action={async (data) => {
-          await send(path + '/comments', { body: field(data, 'body') });
-          setHistory((value) => value + 1);
-          await onSave();
-        }}><label>Comment<textarea name="body" maxLength={5000} required /></label></ActionForm>}
+        <CardComments path={path + '/comments'} canPost={snapshot.canWrite && !card.archived}
+          version={revision + history} onChange={() => setHistory((value) => value + 1)} refreshAfterSave={refreshAfterSave} />
         <h3>Card activity</h3>
         <BoardHistory<Activity> path={path + '/activity'} version={revision + history} empty="No card activity yet." render={(entry) => <>
           <p>{entry.summary}</p><HistoryAuthor name={entry.actor} at={entry.createdAt} />
@@ -126,9 +119,63 @@ export function CardDetail({ id, snapshot, revision, onClose, onSave, move, movi
   </section>;
 }
 
+function CardComments({ path, canPost, version, onChange, refreshAfterSave }: {
+  path: string; canPost: boolean; version: number; onChange: () => void; refreshAfterSave: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState('');
+  const [recent, setRecent] = useState<Comment[]>([]);
+  const [check, setCheck] = useState<'needed' | 'checking' | 'review'>();
+  const needsCheck = check === 'needed' || check === 'checking';
+
+  function didReload(loadedVersion: number, items?: Comment[]) {
+    if (items) setRecent((current) => current.length
+      ? current.filter((comment) => !items.some((item) => item.id === comment.id)) : current);
+    if (check === 'checking' && loadedVersion === version) setCheck(items ? 'review' : 'needed');
+  }
+
+  async function post(data: FormData) {
+    setCheck(undefined);
+    let comment: Comment;
+    try {
+      comment = await send<Comment>(path, { body: field(data, 'body') });
+    } catch (failure) {
+      if (writeRejected(failure)) throw failure;
+      setCheck('needed');
+      return;
+    }
+    setDraft('');
+    setRecent((current) => [comment, ...current]);
+    onChange();
+    await refreshAfterSave();
+    return 'Comment posted.';
+  }
+
+  return <>
+    <h3>Comments</h3>
+    <BoardHistory<Comment> path={path} version={version} empty="No comments yet." recent={recent} onReload={didReload} render={(comment) => <>
+      <HistoryAuthor name={comment.author} at={comment.createdAt} />
+      <p className="comment-body">{comment.body}</p>
+    </>} />
+    {canPost && <>
+      {needsCheck && <>
+        <p role="status" className="muted">Checking whether this comment saved. Refresh the comments to see whether it appears.</p>
+        <button type="button" className="text-button" disabled={check === 'checking'} onClick={() => {
+          setCheck('checking');
+          onChange();
+        }}>Refresh comments</button>
+      </>}
+      {check === 'review' && <p role="status" className="muted">Comments refreshed. Check whether your message appears before posting it again.</p>}
+      <ActionForm label={needsCheck ? 'Comment save unconfirmed' : check === 'review' ? 'Post as new comment' : 'Post comment'}
+        disabled={needsCheck} action={post}>
+        <label>Comment<textarea name="body" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={5000} required /></label>
+      </ActionForm>
+    </>}
+  </>;
+}
+
 function KeyboardMove({ card, snapshot, move, moving }: { card: Card; snapshot: Snapshot; move: MoveCard; moving: boolean }) {
   const [destination, setDestination] = useState(card.columnId);
-  return <ActionForm className="inline-form" label="Move card" action={async (data) => {
+  return <ActionForm className="inline-form" label="Move card" disabled={moving} action={async (data) => {
     await move(card, destination, field(data, 'before') || null);
   }}>
     <label>Move to column<select value={destination} disabled={moving} onChange={(event) => setDestination(event.target.value)}>

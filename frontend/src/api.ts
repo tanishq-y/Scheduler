@@ -6,6 +6,14 @@ export class ApiError extends Error {
   }
 }
 
+export function accessLost(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404].includes(error.status);
+}
+
+export function writeRejected(error: unknown) {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(base + path, init);
   const body = response.headers.get('content-type')?.includes('application/json') ? await response.json() : undefined;

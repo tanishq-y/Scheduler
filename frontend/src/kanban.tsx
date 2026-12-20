@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { ApiError, errorMessage, get, send } from './api';
+import { accessLost, errorMessage, get, send, writeRejected } from './api';
 import { categories, priorityText, type Activity, type Card, type Column, type Snapshot } from './board-data';
 import { BoardHistory, HistoryAuthor } from './board-history';
 import { CardDetail } from './card-detail';
@@ -7,9 +7,18 @@ import { ActionForm, field } from './forms';
 import { useLiveVersion } from './live-updates';
 
 type BoardChoice = { id: string; title: string };
+type MovePreview = {
+  card: Card; columnId: string; beforeId: string | null; query: string;
+  outcome: 'saving' | 'saved' | 'unknown';
+};
 
-function accessLost(error: unknown) {
-  return error instanceof ApiError && [401, 403, 404].includes(error.status);
+function previewMove(snapshot: Snapshot, move: MovePreview) {
+  const visible = snapshot.cards.find((card) => card.id === move.card.id);
+  if (!visible || visible.version !== move.card.version) return snapshot;
+  const cards = snapshot.cards.filter((card) => card.id !== visible.id);
+  const index = move.beforeId ? cards.findIndex((card) => card.id === move.beforeId) : -1;
+  cards.splice(index < 0 ? cards.length : index, 0, { ...visible, columnId: move.columnId });
+  return { ...snapshot, cards };
 }
 
 export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handoffRevision }: {
@@ -22,21 +31,31 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
   const path = '/boards/' + boardId;
   const live = useLiveVersion('board');
   const [filters, setFilters] = useState('');
-  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [loaded, setSnapshot] = useState<Snapshot>();
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState('');
   const [error, setError] = useState('');
   const [history, setHistory] = useState(false);
-  const [moving, setMoving] = useState(false);
+  const [movePreview, setMovePreview] = useState<MovePreview>();
+  const [savedRefreshFailed, setSavedRefreshFailed] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const dragged = useRef('');
-  const pending = useRef(false);
+  const pending = useRef<MovePreview | undefined>(undefined);
   const query = useRef('');
   const requestCount = useRef(0);
   query.current = path + '/kanban' + (filters ? '?' + filters : '');
+  const moving = movePreview !== undefined;
+  const snapshot = loaded && movePreview && movePreview.query === query.current && movePreview.outcome !== 'unknown'
+    ? previewMove(loaded, movePreview) : loaded;
+
+  function showMove(preview: MovePreview | undefined) {
+    pending.current = preview;
+    setMovePreview(preview);
+  }
 
   async function load() {
     const request = ++requestCount.current;
+    const move = pending.current;
     let result: Snapshot;
     try {
       result = await get<Snapshot>(query.current);
@@ -50,6 +69,18 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
     if (request === requestCount.current) {
       setSnapshot(result);
       setRevision((value) => value + 1);
+      setSavedRefreshFailed(false);
+      if (move && move.outcome !== 'saving' && move === pending.current) showMove(undefined);
+    }
+  }
+
+  async function refreshAfterSave() {
+    setError('');
+    try {
+      await load();
+    } catch (failure) {
+      setSavedRefreshFailed(true);
+      if (accessLost(failure)) setError(errorMessage(failure));
     }
   }
 
@@ -59,37 +90,43 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
     return () => { requestCount.current++; };
   }, [path, filters, live]);
 
-  if (!snapshot) return <p role={error ? 'alert' : 'status'}>{error || 'Loading board…'}</p>;
+  function refreshBoard() {
+    setError('');
+    void load().catch((failure) => setError(errorMessage(failure)));
+  }
+
+  const savedNotice = savedRefreshFailed && <p role="status" className="muted">Saved. Couldn’t refresh the board.</p>;
+  if (!snapshot) return <>
+    {savedNotice}
+    <p role={error ? 'alert' : 'status'}>{error || 'Loading board…'}</p>
+    {error && <button type="button" className="text-button" onClick={refreshBoard}>Refresh board</button>}
+  </>;
 
   async function move(card: Card, columnId: string, beforeId: string | null) {
     if (pending.current || !snapshot || beforeId === card.id) return;
-    pending.current = true;
-    setMoving(true);
     setError('');
-    const saved = snapshot;
-    const cards = saved.cards.filter((entry) => entry.id !== card.id);
-    const visible = saved.cards.find((entry) => entry.id === card.id);
-    if (visible) {
-      const index = beforeId ? cards.findIndex((entry) => entry.id === beforeId) : -1;
-      cards.splice(index < 0 ? cards.length : index, 0, { ...visible, columnId });
-      setSnapshot({ ...saved, cards });
-    }
+    const preview: MovePreview = { card, columnId, beforeId, query: query.current, outcome: 'saving' };
+    showMove(preview);
     try {
       await send('/cards/' + card.id + '/move', { columnId, beforeId, expectedVersion: card.version });
     } catch (failure) {
-      setSnapshot(accessLost(failure) ? undefined : saved);
-      throw failure;
-    } finally {
-      try {
-        await load();
-      } catch (failure) {
-        setSnapshot(accessLost(failure) ? undefined : saved);
-        setError(errorMessage(failure));
-      } finally {
-        pending.current = false;
-        setMoving(false);
+      if (writeRejected(failure)) {
+        showMove(undefined);
+        if (accessLost(failure)) {
+          requestCount.current++;
+          setSnapshot(undefined);
+          setError(errorMessage(failure));
+        }
+        throw failure;
       }
+      showMove({ ...preview, outcome: 'unknown' });
+      await load().catch((error: unknown) => {
+        if (accessLost(error)) setError(errorMessage(error));
+      });
+      return;
     }
+    showMove({ ...preview, outcome: 'saved' });
+    await refreshAfterSave();
   }
 
   function drop(event: DragEvent, column: Column, before: string | null) {
@@ -109,10 +146,14 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
   return <section className="panel kanban">
     <div className="board-heading">
       <h2 ref={heading} tabIndex={-1}>{snapshot.board.title}</h2>
-      <button type="button" className="text-button" onClick={() => { setError(''); void load().catch((failure) => setError(errorMessage(failure))); }}>Refresh board</button>
+      <button type="button" className="text-button" onClick={refreshBoard}>Refresh board</button>
     </div>
     {error && <p role="alert" className="error">{error}</p>}
-    {moving && <p role="status" className="muted">Saving card position…</p>}
+    {movePreview?.outcome === 'saving' && <p role="status" className="muted">Saving card position…</p>}
+    {movePreview?.outcome === 'unknown' && <p role="status" className="muted">
+      Checking whether the move saved. Use Refresh board to check the current position.
+    </p>}
+    {savedNotice}
     <ActionForm label="Apply filters" className="inline-form board-filter" action={async (data) => {
       const params = new URLSearchParams();
       for (const key of ['q', 'assignee', 'status', 'label', 'dueBefore']) {
@@ -169,7 +210,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
       </section>)}
     </div>
     {selected && <CardDetail key={selected} id={selected} snapshot={snapshot} revision={revision + handoffRevision}
-      onClose={closeCard} onSave={load} move={move} moving={moving} openHandoff={openHandoff} />}
+      onClose={closeCard} onSave={load} refreshAfterSave={refreshAfterSave} move={move} moving={moving} openHandoff={openHandoff} />}
     {snapshot.canManage && <BoardSettings path={path} snapshot={snapshot} boards={boards}
       refresh={load} onDirectoryChange={onDirectoryChange} />}
     <button type="button" className="text-button" aria-expanded={history} onClick={() => setHistory(!history)}>Board activity</button>

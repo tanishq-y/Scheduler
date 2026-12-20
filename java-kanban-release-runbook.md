@@ -71,7 +71,15 @@ On an empty database, start with `SPRING_PROFILES_ACTIVE=bootstrap` and set `KAN
 
 Use Railway variable references on the **Scheduler** service so the backend reads the bucket settings directly. Reference the bucket's `ENDPOINT`, `BUCKET`, `REGION`, `ACCESS_KEY_ID`, and `SECRET_ACCESS_KEY` as `KANBAN_STORAGE_ENDPOINT`, `KANBAN_STORAGE_BUCKET`, `KANBAN_STORAGE_REGION`, `KANBAN_STORAGE_ACCESS_KEY`, and `KANBAN_STORAGE_SECRET_KEY` respectively. Set `KANBAN_STORAGE_PATH_STYLE=false` when the bucket credentials show virtual-hosted addressing. Railway creates and keeps the bucket private. [Railway bucket variables and URL style](https://docs.railway.com/storage-buckets#connecting-to-your-bucket)
 
-After deploying, use a synthetic handoff to upload and submit a small PNG and PDF, retrieve them as an authorized participant, and compare the bytes. Check visibility again from a fresh session. Approval of the current revision clears its gate and the card moves when the requester chooses Move.
+After deploying, use a synthetic handoff to upload and submit a small PNG and PDF, retrieve them as an authorized participant, and compare the bytes. Check visibility again from a fresh session.
+
+Use a linked synthetic card in To do to verify the approval and move sequence. As the requester, open the card and try **Move card** to In progress while the required handoff is awaiting review. Confirm the move is blocked. Approve the current revision under **Delivery evidence**, reopen the card, and confirm the blocker is cleared while the card is still in To do. Choose In progress under **Move to column**, select **Move card**, and check the destination and card activity from a fresh sign-in. [Hosted verification results](java-kanban-progress.md#qa-review-and-paper--iris-workplan)
+
+### Verify board saves and refreshes
+
+Run `npm --prefix frontend test` to exercise a failed refresh after a committed write, a server rejection, and a lost response in isolation. For the hosted smoke check, use a synthetic card. Post one comment, move the card from To do to In progress, and refresh the board. A fresh sign-in should show the same destination, one copy of the comment, and one move in the card history. Keep fault injection in the local tests.
+
+If a confirmed write displays **Saved. Couldn’t refresh the board.**, choose **Refresh board**. If the result of posting a comment is unclear, choose **Refresh comments** and check the list for the comment before posting again.
 
 ### Set up Resend on Railway
 
