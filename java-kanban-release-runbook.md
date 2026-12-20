@@ -69,6 +69,12 @@ On an empty database, start with `SPRING_PROFILES_ACTIVE=bootstrap` and set `KAN
 3. In Railway, open the **Scheduler** service and add `KANBAN_RESEND_API_KEY` under **Variables**. Set `KANBAN_MAIL_FROM` to a sender on the verified domain, such as `Scheduler <no-reply@mail.example.com>`, or to `onboarding@resend.dev` for the personal test. Set `KANBAN_PUBLIC_URL` to the live Vercel origin. Review the staged changes and deploy the Scheduler service. [Railway variables](https://docs.railway.com/variables) · [Railway email delivery](https://docs.railway.com/networking/outbound-networking#email-delivery)
 4. Sign in with the existing owner and send an invitation to your own email under **Workspace members**. Open the emailed link in a separate browser session and choose a password. From the old owner session, use **Transfer ownership** to promote the new account. Verify the new owner can sign in before suspending the old membership. Invite each additional user from **Send workspace invitation** with their workspace role and optional board access.
 
+### Create hosted test logins without email
+
+For a role-testing deployment with an existing workspace, temporarily add `demo` to `SPRING_PROFILES_ACTIVE` and set `KANBAN_DEMO_ACCOUNT_PASSWORDS` to a JSON object keyed by `nila`, `dev`, `asha`, `ravi`, `meera`, and `ishan`. Generate a distinct password for each login with at least 12 characters. Deploy the Scheduler service to create the two synthetic demo workspaces. Sign in as `dev@example.test` to test workspace administration, `asha@example.test` and `ravi@example.test` to test the two boards, and `meera@example.test` to test read-only access. Give each tester only their assigned password.
+
+After verifying the test sessions, remove the demo profile and the temporary password variable from the service and redeploy. The accounts and their password hashes are stored in PostgreSQL. Re-enabling the seed on an existing demo workspace leaves its accounts intact.
+
 ### Import and verify
 
 1. Import the Scheduler GitHub repository in Vercel. Set **Root Directory** to `frontend` and use Node.js 22.x or 24.x. The build installs from `package-lock.json`, type-checks the frontend, and publishes `dist`.

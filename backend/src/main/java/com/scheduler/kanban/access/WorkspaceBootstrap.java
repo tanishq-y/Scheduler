@@ -2,7 +2,11 @@ package com.scheduler.kanban.access;
 
 import java.nio.charset.StandardCharsets;
 import java.time.ZoneId;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
@@ -13,18 +17,30 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
 @Component
 @Profile("demo")
 class DemoWorkspace implements ApplicationRunner {
 
+    private static final Set<String> ACCOUNTS = Set.of("nila", "dev", "asha", "ravi", "meera", "ishan");
+
     private final JdbcClient jdbc;
     private final PasswordEncoder passwords;
+    private final ObjectMapper json;
     private final String password;
+    private final String accountPasswords;
 
-    DemoWorkspace(JdbcClient jdbc, PasswordEncoder passwords, @Value("${kanban.demo.password:}") String password) {
+    DemoWorkspace(JdbcClient jdbc, PasswordEncoder passwords, ObjectMapper json,
+            @Value("${kanban.demo.password:}") String password,
+            @Value("${kanban.demo.account-passwords}") String accountPasswords) {
         this.jdbc = jdbc;
         this.passwords = passwords;
+        this.json = json;
         this.password = password;
+        this.accountPasswords = accountPasswords;
     }
 
     @Override
@@ -38,16 +54,16 @@ class DemoWorkspace implements ApplicationRunner {
         if (created == 0) {
             return;
         }
-        String demoPassword = AccountLinks.requirePassword(password);
+        Function<String, String> demoPasswords = passwordForAccount(json, password, accountPasswords);
         UUID outside = id("outside");
         jdbc.sql("INSERT INTO workspaces (id, name, time_zone) VALUES (:id, 'Independent Workspace', 'UTC')")
                 .param("id", outside).update();
-        account(pilot, "nila", "OWNER", demoPassword);
-        account(pilot, "dev", "ADMIN", demoPassword);
-        UUID asha = account(pilot, "asha", "MEMBER", demoPassword);
-        UUID ravi = account(pilot, "ravi", "MEMBER", demoPassword);
-        UUID meera = account(pilot, "meera", "VIEWER", demoPassword);
-        UUID ishan = account(outside, "ishan", "OWNER", demoPassword);
+        account(pilot, "nila", "OWNER", demoPasswords.apply("nila"));
+        account(pilot, "dev", "ADMIN", demoPasswords.apply("dev"));
+        UUID asha = account(pilot, "asha", "MEMBER", demoPasswords.apply("asha"));
+        UUID ravi = account(pilot, "ravi", "MEMBER", demoPasswords.apply("ravi"));
+        UUID meera = account(pilot, "meera", "VIEWER", demoPasswords.apply("meera"));
+        UUID ishan = account(outside, "ishan", "OWNER", demoPasswords.apply("ishan"));
         board(pilot, "Engineering", asha);
         board(pilot, "QA", ravi);
         board(outside, "Independent Board", ishan);
@@ -55,6 +71,25 @@ class DemoWorkspace implements ApplicationRunner {
                 INSERT INTO board_memberships (workspace_id, board_id, user_id, role)
                 VALUES (:workspace, :board, :user, 'VIEWER')
                 """).param("workspace", pilot).param("board", id("Engineering")).param("user", meera).update();
+    }
+
+    static Function<String, String> passwordForAccount(ObjectMapper json, String sharedPassword, String accountPasswords) {
+        if (accountPasswords.isBlank()) {
+            String localPassword = AccountLinks.requirePassword(sharedPassword);
+            return name -> localPassword;
+        }
+        Map<String, String> configured;
+        try {
+            configured = json.readValue(accountPasswords, new TypeReference<>() {});
+        } catch (JacksonException failure) {
+            throw new IllegalStateException("Set KANBAN_DEMO_ACCOUNT_PASSWORDS to a JSON object of demo login names and passwords.");
+        }
+        if (configured == null || !configured.keySet().equals(ACCOUNTS)
+                || new HashSet<>(configured.values()).size() != ACCOUNTS.size()) {
+            throw new IllegalStateException("Set a distinct password for each demo login in KANBAN_DEMO_ACCOUNT_PASSWORDS.");
+        }
+        configured.values().forEach(AccountLinks::requirePassword);
+        return configured::get;
     }
 
     private UUID account(UUID workspace, String name, String role, String password) {

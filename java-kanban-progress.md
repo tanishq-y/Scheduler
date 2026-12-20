@@ -196,3 +196,5 @@ The paired archives remain in `release-backup-message-refresh` under the rehears
 ## Hosted invitations and password resets
 
 Added Resend HTTPS delivery for the Railway backend. Local SMTP and Mailpit remain available through the existing configuration. Tests cover invitation and reset requests, the public links they carry, and how the app handles a provider rejection. Live delivery requires a sending key and sender address in Railway. The [Resend setup](java-kanban-release-runbook.md#set-up-resend-on-railway) covers the first owner transfer and invitations for additional users.
+
+The demo profile supports a distinct password for each test account so the hosted demo can provision role-testing logins without email. The [hosted test login procedure](java-kanban-release-runbook.md#create-hosted-test-logins-without-email) covers seeding, verification, and removing the temporary password variable.
