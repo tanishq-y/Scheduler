@@ -42,6 +42,30 @@ The Week 8 portfolio rehearsal used Compose project `scheduler-week8-release`, H
 docker compose @stage exec -T db psql -U kanban -d kanban -c 'SELECT count(*) FILTER (WHERE available_at <= clock_timestamp()) AS due, min(available_at) AS next_attempt, max(attempts) AS largest_attempt_count FROM outbox_events WHERE delivered_at IS NULL'
 ```
 
+## Publish the frontend on Vercel
+
+Vercel builds and serves the Vite frontend. The existing Spring Boot app runs as a long-lived service on a separate host so its scheduled notification worker and live streams can use the same instance. A Vercel rewrite forwards `/api/v1` to that app on the browser's same origin and disables caching for API responses. [Vercel programmatic configuration](https://vercel.com/docs/project-configuration/vercel-ts) · [External rewrites](https://vercel.com/docs/routing/rewrites#rewrites-to-external-origins)
+
+### Prepare the backend
+
+Deploy the root `Dockerfile` to a container host and route its public HTTPS origin to port `8080` in the container. Verify that the backend's `/actuator/health/readiness` returns `UP`. Set these variables on the backend host.
+
+| Settings | Value |
+| --- | --- |
+| `SERVER_ADDRESS`, `SERVER_SERVLET_SESSION_COOKIE_SECURE` | `0.0.0.0` inside the container and `true` for secure browser sessions. |
+| `KANBAN_PUBLIC_URL` | The Vercel frontend origin, such as `https://your-scheduler.vercel.app`. Invitation and reset links use this origin. |
+| `KANBAN_DB_URL`, `KANBAN_DB_USER`, `KANBAN_DB_PASSWORD` | JDBC connection and credentials for persistent PostgreSQL. Flyway runs at startup. |
+| `KANBAN_STORAGE_ENDPOINT`, `KANBAN_STORAGE_ACCESS_KEY`, `KANBAN_STORAGE_SECRET_KEY`, `KANBAN_STORAGE_BUCKET`, `KANBAN_STORAGE_REGION` | Connection and credentials for a private, persistent S3-compatible bucket. The default bucket and region are `kanban-files` and `us-east-1`. |
+| `KANBAN_SMTP_HOST`, `KANBAN_SMTP_PORT`, `KANBAN_MAIL_FROM` | Your mail relay and sender. Configure any required SMTP authentication and TLS on the backend. |
+
+On an empty database, start with `SPRING_PROFILES_ACTIVE=bootstrap` and set `KANBAN_BOOTSTRAP_EMAIL`, `KANBAN_BOOTSTRAP_PASSWORD`, and `KANBAN_BOOTSTRAP_WORKSPACE` to provision the first owner. Clear the profile and provisioning credentials after the owner is created. Store database, object storage, and mail credentials on the backend host.
+
+### Import and verify
+
+1. Import the Scheduler GitHub repository in Vercel. Set **Root Directory** to `frontend` and use Node.js 22.x or 24.x. The build installs from `package-lock.json`, type-checks the frontend, and publishes `dist`.
+2. Set `SCHEDULER_BACKEND_URL` in the Vercel production environment to the backend's HTTPS origin, such as `https://api.scheduler.example.com`. Use the origin without a path. For previews, set a separate preview backend backed by test data. Redeploy after changing either environment setting.
+3. Open the Vercel URL and sign in. Check that `/api/v1/session` returns the signed-in account and that a protected card stays unavailable to an account outside its board. Confirm a shared message appears in a second signed-in browser and the stream reconnects after an app restart. Test an evidence upload and download near the configured file size limit and confirm invitation and reset emails link back to the Vercel frontend.
+
 ## Paired backup and restore
 
 Schedule a short maintenance window on the staging app. The recovery tool stops application writes before stopping storage, takes a PostgreSQL custom-format dump and an offline RustFS data-volume archive, records their SHA-256 hashes and the app image ID, then restarts the source project. The archive contains personal and authentication data in any environment with real users. Store and transfer it as you would the underlying database and files. [PostgreSQL custom dumps](https://www.postgresql.org/docs/17/app-pgdump.html)

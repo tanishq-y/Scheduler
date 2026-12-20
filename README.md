@@ -122,6 +122,8 @@ Sign in as Dev to create the Engineering-to-QA route, then open separate browser
 
 ## Deployment and recovery
 
+To publish the frontend on Vercel, import this repository with `frontend` as the root directory and set `SCHEDULER_BACKEND_URL` to the public HTTPS origin of a running Spring Boot backend. The Vercel configuration forwards `/api/v1` requests to that backend. [Vercel configuration](frontend/vercel.mjs) · [Vercel setup and smoke tests](java-kanban-release-runbook.md#publish-the-frontend-on-vercel)
+
 The base Compose stack runs the app, PostgreSQL, RustFS, and Mailpit. The staging overlay adds Nginx for HTTPS and keeps PostgreSQL, RustFS, and SMTP on the Compose network. The release rehearsal used `https://127.0.0.1:18643/` with a locally trusted CA. The runbook explains how to reproduce that setup with your own credentials and available loopback ports. [HTTPS staging setup](java-kanban-release-runbook.md#staging-environment)
 
 Use `docker compose ps` to inspect the local stack and `docker compose down` to stop it while retaining its data. For a disposable demo, `docker compose down --volumes` deletes the selected project’s database and evidence volumes. Start the stack again to reseed it.
