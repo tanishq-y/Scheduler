@@ -56,9 +56,18 @@ Deploy the root `Dockerfile` to a container host and route its public HTTPS orig
 | `KANBAN_PUBLIC_URL` | The Vercel frontend origin, such as `https://your-scheduler.vercel.app`. Invitation and reset links use this origin. |
 | `KANBAN_DB_URL`, `KANBAN_DB_USER`, `KANBAN_DB_PASSWORD` | JDBC connection and credentials for persistent PostgreSQL. Flyway runs at startup. |
 | `KANBAN_STORAGE_ENDPOINT`, `KANBAN_STORAGE_ACCESS_KEY`, `KANBAN_STORAGE_SECRET_KEY`, `KANBAN_STORAGE_BUCKET`, `KANBAN_STORAGE_REGION` | Connection and credentials for a private, persistent S3-compatible bucket. The default bucket and region are `kanban-files` and `us-east-1`. |
-| `KANBAN_SMTP_HOST`, `KANBAN_SMTP_PORT`, `KANBAN_MAIL_FROM` | Your mail relay and sender. Configure any required SMTP authentication and TLS on the backend. |
+| `KANBAN_MAIL_FROM` | The sender address for invitation and password-reset emails. |
+| `KANBAN_RESEND_API_KEY` | A Resend sending key. Setting it selects HTTPS delivery for invitation and reset mail. |
+| `KANBAN_SMTP_HOST`, `KANBAN_SMTP_PORT` | The SMTP relay when the Resend key is unset. Configure any required SMTP authentication and TLS on the backend. |
 
 On an empty database, start with `SPRING_PROFILES_ACTIVE=bootstrap` and set `KANBAN_BOOTSTRAP_EMAIL`, `KANBAN_BOOTSTRAP_PASSWORD`, and `KANBAN_BOOTSTRAP_WORKSPACE` to provision the first owner. Clear the profile and provisioning credentials after the owner is created. Store database, object storage, and mail credentials on the backend host.
+
+### Set up Resend on Railway
+
+1. Add a domain or subdomain you control in Resend. Add the DNS records Resend provides and wait for the domain to verify. For a personal test or initial owner transfer, `onboarding@resend.dev` can send to the email address on your Resend account. Use a verified domain to invite other users. [Resend domain verification](https://resend.com/docs/dashboard/domains/introduction) · [Resend test sender](https://resend.com/docs/guides/neon-integration)
+2. Create a **Sending access** key in Resend. Scope it to your verified sending domain when using one. [Resend API keys](https://resend.com/docs/dashboard/api-keys/introduction)
+3. In Railway, open the **Scheduler** service and add `KANBAN_RESEND_API_KEY` under **Variables**. Set `KANBAN_MAIL_FROM` to a sender on the verified domain, such as `Scheduler <no-reply@mail.example.com>`, or to `onboarding@resend.dev` for the personal test. Set `KANBAN_PUBLIC_URL` to the live Vercel origin. Review the staged changes and deploy the Scheduler service. [Railway variables](https://docs.railway.com/variables) · [Railway email delivery](https://docs.railway.com/networking/outbound-networking#email-delivery)
+4. Sign in with the existing owner and send an invitation to your own email under **Workspace members**. Open the emailed link in a separate browser session and choose a password. From the old owner session, use **Transfer ownership** to promote the new account. Verify the new owner can sign in before suspending the old membership. Invite each additional user from **Send workspace invitation** with their workspace role and optional board access.
 
 ### Import and verify
 

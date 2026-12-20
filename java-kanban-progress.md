@@ -192,3 +192,7 @@ The paired archives remain in `release-backup-message-refresh` under the rehears
 | Portfolio package | The [README](README.md) explains setup, roles, migrations, seeding, tests, and three implementation examples. The [demo walkthrough](docs/demo/README.md) contains eight screenshots of the fictional proof sequence. Candidate extensions are in the [backlog](java-kanban-workplan.md#backlog). |
 
 **Week 8 exit.** The `v0.1.0` release passed the final run on [local HTTPS staging](https://127.0.0.1:18643/). The walkthrough and screenshots use fictional accounts and evidence from the Compose demo.
+
+## Hosted invitations and password resets
+
+Added Resend HTTPS delivery for the Railway backend. Local SMTP and Mailpit remain available through the existing configuration. Tests cover invitation and reset requests, the public links they carry, and how the app handles a provider rejection. Live delivery requires a sending key and sender address in Railway. The [Resend setup](java-kanban-release-runbook.md#set-up-resend-on-railway) covers the first owner transfer and invitations for additional users.
