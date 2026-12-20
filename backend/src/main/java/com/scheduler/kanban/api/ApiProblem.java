@@ -8,6 +8,7 @@ public final class ApiProblem extends RuntimeException {
 
     private final HttpStatus status;
     private final String code;
+    private final UUID requestId = UUID.randomUUID();
 
     public ApiProblem(HttpStatus status, String code, String message) {
         super(message);
@@ -36,7 +37,7 @@ public final class ApiProblem extends RuntimeException {
     }
 
     public Body body() {
-        return new Body(code, getMessage(), UUID.randomUUID().toString());
+        return new Body(code, getMessage(), requestId.toString());
     }
 
     public record Body(String code, String message, String requestId) {}

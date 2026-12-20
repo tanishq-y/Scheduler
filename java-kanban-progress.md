@@ -198,3 +198,22 @@ The paired archives remain in `release-backup-message-refresh` under the rehears
 Added Resend HTTPS delivery for the Railway backend. Local SMTP and Mailpit remain available through the existing configuration. Tests cover invitation and reset requests, the public links they carry, and how the app handles a provider rejection. Live delivery requires a sending key and sender address in Railway. The [Resend setup](java-kanban-release-runbook.md#set-up-resend-on-railway) covers the first owner transfer and invitations for additional users.
 
 The demo profile supports a distinct password for each test account so the hosted demo can provision role-testing logins without email. The [hosted test login procedure](java-kanban-release-runbook.md#create-hosted-test-logins-without-email) covers seeding, verification, and removing the temporary password variable.
+
+## QA review and Paper & Iris workplan
+
+The December 20 QA review puts hosted evidence storage first. The implementation workplan separates the storage diagnosis, frontend reliability fixes, and redesign so each can be checked independently. The board still moves only when a user chooses Move after every required review clears. The design will make the next actor, agreed deadline, and exact revision visible together.
+
+| Ticket | Status | Evidence or next step |
+| --- | --- | --- |
+| QA-00 | Baseline captured | Frontend dependency install, TypeScript check, Vite build and Maven verification passed on `997cd270039499a8965068958782bfc6c973ba4a`. Maven reported 19 passing tests. The isolated Compose baseline used image `a153e6a7ad4e`, HTTPS on port `18843`, and Mailpit on `18825`. |
+| QA-01 | Hosted failure traced and rollout staged | Ravi uploaded an 80-byte synthetic PNG to `QA audit 20 Dec: Synthetic handoff` at `2026-12-20T17:36:47Z` (`23:06:47 IST`). The API returned `503 STORAGE_UNAVAILABLE` and the staged attachment count stayed at zero. App request ID `cec0e5c6-f20d-41af-a6bc-b91de1093abf`. Railway request ID `iwibAitYQYeWNaGEjUJq2g`. Deployment `c5fccc27-83d3-4337-8415-ad50f762ab65` logged `Private object storage write failed (SdkClientException)` at `17:36:49Z`. The service had no storage endpoint, bucket, or credentials configured. |
+| WF-01 | Main workflow passed in staging | Separate authenticated sessions exercised all four roles, the initial move block, deadline negotiation, PNG v1, changes requested, PDF v2, rejection of a stale v1 decision, and a manual move after v2 was approved. The authorized downloads matched the source bytes. A fresh session could see both revisions, and the viewer could not read the shared evidence. |
+| QA-02, QA-03, QA-04 | Source findings | Reproduce the save-versus-refresh and dirty-draft cases in a controlled environment. Preserve history and surface reconnect state after those fixes. |
+| UX-01 | Prototype path mapped | Test blocked card → current v2 review → confirmation → ready to move → manual Move. Branch through v1 changes requested, QA resubmission, a second remaining gate, and mobile Back. Verify the edges in the [existing Stitch project](https://stitch.google.com/projects/12370188924504600666?hl=en_US) when it is accessible. |
+| UX-02, REL-01 | Pending | Implement the review panel and responsive board after workflow and reliability checks. Hosted release acceptance requires evidence to upload and persist, the current revision to be approved, and the subsequent move to be verified. |
+
+The [hosted frontend](https://scheduler-vv2f.vercel.app/) served `index-Da6Oqu-1.js`, which matched the SHA-256 of the local baseline build. All four hosted accounts signed in, saw their expected board scope, and signed out. Vercel deployment identity remains unverified separately from the bundle match. These checks used normal application API requests with separate test sessions.
+
+The staging diagnostics candidate `47d4409e6dc4` returned `503` during an isolated RustFS outage. Both the response and the backend warning carried request ID `72a50f23-06a6-45dc-90d3-1f880ec1e924`, with zero staged files and zero submitted revisions. After restarting RustFS, the PNG and PDF workflow passed on the same candidate.
+
+Created the private `scheduler-evidence` bucket in Railway EU West on the existing trial. Scheduler uses service-side bucket references and virtual-hosted S3 addressing. All 19 backend tests passed with the bucket adapter change.

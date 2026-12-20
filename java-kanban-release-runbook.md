@@ -42,6 +42,10 @@ The Week 8 portfolio rehearsal used Compose project `scheduler-week8-release`, H
 docker compose @stage exec -T db psql -U kanban -d kanban -c 'SELECT count(*) FILTER (WHERE available_at <= clock_timestamp()) AS due, min(available_at) AS next_attempt, max(attempts) AS largest_attempt_count FROM outbox_events WHERE delivered_at IS NULL'
 ```
 
+### Trace an evidence storage failure
+
+For `STORAGE_UNAVAILABLE`, match the response `requestId` to the `Private object storage` warning in the backend logs. The warning identifies the operation, SDK exception and cause classes, provider HTTP status when available, and whether the app uses an explicit endpoint or credentials. Use these fields to choose which provider setting to verify. For a build with the earlier log format, find the warning by operation and timestamp.
+
 ## Publish the frontend on Vercel
 
 Vercel builds and serves the Vite frontend. The existing Spring Boot app runs as a long-lived service on a separate host so its scheduled notification worker and live streams can use the same instance. The static Vercel configuration reads the backend URL from the deployment environment to forward `/api/v1` requests and disables caching for API responses. [Vercel route destinations](https://vercel.com/docs/project-configuration/vercel-json#in-route-destinations) · [External rewrites](https://vercel.com/docs/routing/rewrites#rewrites-to-external-origins)
@@ -56,11 +60,18 @@ Deploy the root `Dockerfile` to a container host and route its public HTTPS orig
 | `KANBAN_PUBLIC_URL` | The Vercel frontend origin, such as `https://your-scheduler.vercel.app`. Invitation and reset links use this origin. |
 | `KANBAN_DB_URL`, `KANBAN_DB_USER`, `KANBAN_DB_PASSWORD` | JDBC connection and credentials for persistent PostgreSQL. Flyway runs at startup. |
 | `KANBAN_STORAGE_ENDPOINT`, `KANBAN_STORAGE_ACCESS_KEY`, `KANBAN_STORAGE_SECRET_KEY`, `KANBAN_STORAGE_BUCKET`, `KANBAN_STORAGE_REGION` | Connection and credentials for a private, persistent S3-compatible bucket. The default bucket and region are `kanban-files` and `us-east-1`. |
+| `KANBAN_STORAGE_PATH_STYLE` | Defaults to `true` for custom endpoints such as local RustFS. Set it to `false` for a bucket that uses virtual-hosted URLs. |
 | `KANBAN_MAIL_FROM` | The sender address for invitation and password-reset emails. |
 | `KANBAN_RESEND_API_KEY` | A Resend sending key. Setting it selects HTTPS delivery for invitation and reset mail. |
 | `KANBAN_SMTP_HOST`, `KANBAN_SMTP_PORT` | The SMTP relay when the Resend key is unset. Configure any required SMTP authentication and TLS on the backend. |
 
 On an empty database, start with `SPRING_PROFILES_ACTIVE=bootstrap` and set `KANBAN_BOOTSTRAP_EMAIL`, `KANBAN_BOOTSTRAP_PASSWORD`, and `KANBAN_BOOTSTRAP_WORKSPACE` to provision the first owner. Clear the profile and provisioning credentials after the owner is created. Store database, object storage, and mail credentials on the backend host.
+
+### Connect a private Railway bucket
+
+Use Railway variable references on the **Scheduler** service so the backend reads the bucket settings directly. Reference the bucket's `ENDPOINT`, `BUCKET`, `REGION`, `ACCESS_KEY_ID`, and `SECRET_ACCESS_KEY` as `KANBAN_STORAGE_ENDPOINT`, `KANBAN_STORAGE_BUCKET`, `KANBAN_STORAGE_REGION`, `KANBAN_STORAGE_ACCESS_KEY`, and `KANBAN_STORAGE_SECRET_KEY` respectively. Set `KANBAN_STORAGE_PATH_STYLE=false` when the bucket credentials show virtual-hosted addressing. Railway creates and keeps the bucket private. [Railway bucket variables and URL style](https://docs.railway.com/storage-buckets#connecting-to-your-bucket)
+
+After deploying, use a synthetic handoff to upload and submit a small PNG and PDF, retrieve them as an authorized participant, and compare the bytes. Check visibility again from a fresh session. Approval of the current revision clears its gate and the card moves when the requester chooses Move.
 
 ### Set up Resend on Railway
 
