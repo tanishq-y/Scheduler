@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "installCommand": "npm ci",
+  "buildCommand": "node scripts/check-vercel-backend.mjs && npm run typecheck && npm run build",
+  "outputDirectory": "dist",
+  "routes": [
+    {
+      "src": "^(/api/v1(?:/.*)?)$",
+      "dest": "${SCHEDULER_BACKEND_URL}$1",
+      "env": ["SCHEDULER_BACKEND_URL"],
+      "headers": {
+        "Cache-Control": "private, no-store",
+        "x-vercel-enable-rewrite-caching": "0"
+      }
+    }
+  ]
+}

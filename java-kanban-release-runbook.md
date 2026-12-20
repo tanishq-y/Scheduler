@@ -44,7 +44,7 @@ docker compose @stage exec -T db psql -U kanban -d kanban -c 'SELECT count(*) FI
 
 ## Publish the frontend on Vercel
 
-Vercel builds and serves the Vite frontend. The existing Spring Boot app runs as a long-lived service on a separate host so its scheduled notification worker and live streams can use the same instance. A Vercel rewrite forwards `/api/v1` to that app on the browser's same origin and disables caching for API responses. [Vercel programmatic configuration](https://vercel.com/docs/project-configuration/vercel-ts) · [External rewrites](https://vercel.com/docs/routing/rewrites#rewrites-to-external-origins)
+Vercel builds and serves the Vite frontend. The existing Spring Boot app runs as a long-lived service on a separate host so its scheduled notification worker and live streams can use the same instance. The static Vercel configuration reads the backend URL from the deployment environment to forward `/api/v1` requests and disables caching for API responses. [Vercel route destinations](https://vercel.com/docs/project-configuration/vercel-json#in-route-destinations) · [External rewrites](https://vercel.com/docs/routing/rewrites#rewrites-to-external-origins)
 
 ### Prepare the backend
 
@@ -63,7 +63,7 @@ On an empty database, start with `SPRING_PROFILES_ACTIVE=bootstrap` and set `KAN
 ### Import and verify
 
 1. Import the Scheduler GitHub repository in Vercel. Set **Root Directory** to `frontend` and use Node.js 22.x or 24.x. The build installs from `package-lock.json`, type-checks the frontend, and publishes `dist`.
-2. Set `SCHEDULER_BACKEND_URL` in the Vercel production environment to the backend's HTTPS origin, such as `https://api.scheduler.example.com`. Use the origin without a path. For previews, set a separate preview backend backed by test data. Redeploy after changing either environment setting.
+2. Set `SCHEDULER_BACKEND_URL` in the Vercel production environment to the backend's HTTPS origin, such as `https://api.scheduler.example.com`. Enter the origin without a path or trailing slash. For previews, set a separate preview backend backed by test data. Redeploy after changing either environment setting.
 3. Open the Vercel URL and sign in. Check that `/api/v1/session` returns the signed-in account and that a protected card stays unavailable to an account outside its board. Confirm a shared message appears in a second signed-in browser and the stream reconnects after an app restart. Test an evidence upload and download near the configured file size limit and confirm invitation and reset emails link back to the Vercel frontend.
 
 ## Paired backup and restore
