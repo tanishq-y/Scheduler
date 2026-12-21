@@ -87,7 +87,7 @@ class KanbanRuntimeTest {
         try (HttpClient client = HttpClient.newHttpClient()) {
             HttpResponse<String> home = get(client, "/");
             assertThat(home.statusCode()).isEqualTo(200);
-            assertThat(home.body()).contains("<title>Kanban</title>", "/assets/");
+            assertThat(home.body()).contains("<title>Scheduler</title>", "/assets/");
 
             HttpResponse<String> readiness = get(client, "/actuator/health/readiness");
             assertThat(readiness.statusCode()).isEqualTo(200);
