@@ -24,8 +24,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export function get<T>(path: string) {
-  return request<T>(path);
+export function get<T>(path: string, signal?: AbortSignal) {
+  return request<T>(path, { signal });
 }
 
 export async function send<T = void>(path: string, body?: object, method = 'POST', extraHeaders?: HeadersInit) {

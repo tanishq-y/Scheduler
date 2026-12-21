@@ -1,14 +1,13 @@
 import { useState } from 'react';
-import { errorMessage, get, send } from './api';
+import { errorMessage, send } from './api';
 import { ActionForm } from './forms';
-import { useData } from './use-data';
+import { usePagedHistory, type HistoryPage } from './paged-history';
 
 export type Notification = {
   id: string; eventType: string; createdAt: string; readAt: string | null;
   workspaceId: string | null; boardId: string | null; handoffId: string | null; title: string | null;
 };
-type Cursor = { beforeAt: string; beforeId: string };
-type Page = { items: Notification[]; next: Cursor | null; unreadCount: number };
+type Page = HistoryPage<Notification> & { unreadCount: number };
 
 const labels: Record<string, string> = {
   ACCESS_CHANGED: 'Your access was updated',
@@ -40,34 +39,15 @@ const labels: Record<string, string> = {
 
 export function Notifications({ onOpen }: { onOpen: (entry: Notification) => void }) {
   const [version, setVersion] = useState(0);
-  const [older, setOlder] = useState<{ first: Page; items: Notification[]; next: Cursor | null }>();
-  const [loading, setLoading] = useState(false);
-  const [olderError, setOlderError] = useState('');
-  const result = useData<Page>('/notifications', version, 'activity');
-  const page = result?.data;
-  const more = older?.first === page ? older : undefined;
-  const items = [...(page?.items ?? []), ...(more?.items ?? [])];
-  const next = more ? more.next : page?.next;
+  const { first: page, items, next, loading, error, cursorInvalid, loadOlder, refresh } =
+    usePagedHistory<Notification, Page>('/notifications', version, 'activity');
   const unread = page?.unreadCount ?? 0;
-
-  async function loadOlder() {
-    if (!page || !next || loading) return;
-    setLoading(true);
-    setOlderError('');
-    try {
-      const additional = await get<Page>('/notifications?' + new URLSearchParams(next));
-      setOlder({ first: page, items: [...(more?.items ?? []), ...additional.items], next: additional.next });
-    } catch (error) {
-      setOlderError(errorMessage(error));
-    } finally {
-      setLoading(false);
-    }
-  }
 
   return <details className="panel notifications">
     <summary>Notifications{unread > 0 && <span className="muted"> · {unread} unread</span>}</summary>
-    {result?.error && <p className="error" role="alert">{result.error}</p>}
-    {!result && <p role="status">Loading notifications…</p>}
+    {error !== undefined && <p className="error" role="alert">{cursorInvalid
+      ? 'The older notification position is unavailable. Refresh notifications to start from the latest entries.' : errorMessage(error)}</p>}
+    {!page && !error && <p role="status">Loading notifications…</p>}
     {page && items.length === 0 && <p className="muted">No notifications.</p>}
     {items.length > 0 && <ul className="history-list">
       {items.map((entry) => <li key={entry.id}>
@@ -83,8 +63,8 @@ export function Notifications({ onOpen }: { onOpen: (entry: Notification) => voi
         }} />}
       </li>)}
     </ul>}
-    {olderError && <p className="error" role="alert">{olderError}</p>}
-    {next && <button type="button" className="text-button" disabled={loading} onClick={() => void loadOlder()}>
+    {error !== undefined && <button type="button" className="text-button" disabled={loading} onClick={refresh}>Refresh notifications</button>}
+    {next && <button type="button" className="text-button" disabled={loading} onClick={loadOlder}>
       Load older notifications
     </button>}
   </details>;

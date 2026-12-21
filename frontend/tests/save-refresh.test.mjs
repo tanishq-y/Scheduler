@@ -7,6 +7,7 @@ const { output } = await build({ logLevel: 'silent', build: { write: false, modu
 const app = output.find(item => item.type === 'chunk' && item.isEntry).code;
 const savedWithRefreshWarning = 'Saved. Couldn’t refresh the board.';
 const board = { id: 'engineering', title: 'Engineering', canRead: true, canWrite: true, version: 0 };
+const otherBoard = { id: 'qa', title: 'QA board', canRead: true, canWrite: false, version: 0 };
 const todo = { id: 'todo', title: 'To do', category: 'TODO' };
 const active = { id: 'active', title: 'In progress', category: 'ACTIVE' };
 const title = 'Synthetic QA-02 card';
@@ -15,6 +16,18 @@ const secondTitle = 'Another synthetic card';
 const handoffTitle = 'Synthetic draft';
 const email = 'asha@example.test';
 const page = (items = []) => ({ items, next: null });
+const time = (number) => '2026-12-20T00:00:' + String(number).padStart(2, '0') + 'Z';
+const activity = (number) => ({ id: 'activity-' + number, actor: email, createdAt: time(number), summary: 'Activity ' + number });
+const notice = (number) => ({ id: 'notice-' + number, eventType: 'CARD_CREATED', title: 'Notification ' + number,
+  createdAt: time(number), readAt: null, workspaceId: 'pilot', boardId: 'engineering' });
+
+function paginate(items, query, timestamp = 'createdAt') {
+  const beforeAt = query.get('beforeAt');
+  const beforeId = query.get('beforeId');
+  const rows = items.filter(item => !beforeAt || item[timestamp] < beforeAt || (item[timestamp] === beforeAt && item.id < beforeId));
+  const last = rows[1];
+  return { items: rows.slice(0, 2), next: rows.length > 2 ? { beforeAt: last[timestamp], beforeId: last.id } : null };
+}
 
 function json(data, status = 200) {
   return Response.json(data, { status });
@@ -43,6 +56,14 @@ async function start(t) {
     confirmations: 0,
     approveLeave: false,
     failBoardDirectory: false,
+    boardActivity: [],
+    handoffInbox: [],
+    notifications: [],
+    failOlderHistory: false,
+    holdOlderHistory: undefined,
+    historyReads: 0,
+    sessionExpired: false,
+    connections: 0,
     boardReads: 0,
     failBoard: false,
     failComments: false,
@@ -64,23 +85,44 @@ async function start(t) {
   }
   let stream;
   window.EventSource = class extends window.EventTarget {
+    static CLOSED = 2;
+    readyState = 0;
     constructor() {
       super();
       stream = this;
+      server.connections += 1;
     }
-    close() {}
+    close() {
+      this.readyState = 2;
+    }
   };
   window.fetch = async (url, options = {}) => {
-    const path = new URL(url, window.location.href).pathname.replace('/api/v1', '');
+    const address = new URL(url, window.location.href);
+    const path = address.pathname.replace('/api/v1', '');
+    const query = address.searchParams;
+    if (path.startsWith('/notifications/') && path.endsWith('/read')) {
+      const id = path.split('/')[2];
+      server.notifications = server.notifications.map(entry => entry.id === id ? { ...entry, readAt: time(55) } : entry);
+      return new Response(null, { status: 204 });
+    }
     switch (path) {
-      case '/session': return json({ email });
+      case '/session': return server.sessionExpired ? json({ message: 'Signed out.' }, 401) : json({ email });
       case '/csrf': return json({ headerName: 'X-CSRF-TOKEN', token: 'test' });
       case '/workspaces': return json([{ id: 'pilot', role: 'MEMBER', timeZone: 'UTC', name: 'Release Pilot' }]);
       case '/workspaces/pilot/boards':
-        return server.failBoardDirectory ? json({ message: 'Board directory unavailable.' }, 503) : json([board]);
-      case '/workspaces/pilot/handoffs': return json(page());
-      case '/notifications': return json({ ...page(), unreadCount: 0 });
+        return server.failBoardDirectory ? json({ message: 'Board directory unavailable.' }, 503) : json([board, otherBoard]);
+      case '/workspaces/pilot/handoffs': return json(paginate(server.handoffInbox, query, 'updatedAt'));
+      case '/notifications': return json({ ...paginate(server.notifications, query), unreadCount: server.notifications.filter(entry => !entry.readAt).length });
       case '/boards/engineering': return json(board);
+      case '/boards/engineering/activity':
+        server.historyReads += 1;
+        if (query.has('beforeAt')) {
+          await server.holdOlderHistory;
+          if (server.failOlderHistory) return json({ code: 'INVALID_CURSOR', message: 'The cursor is invalid.' }, 400);
+        }
+        return json(paginate(server.boardActivity, query));
+      case '/boards/qa': return json(otherBoard);
+      case '/boards/qa/kanban': return json({ board: otherBoard, canWrite: false, columns: [todo], cards: [], labels: [], assignees: [] });
       case '/boards/engineering/kanban':
         server.boardReads += 1;
         return server.failBoard
@@ -124,8 +166,8 @@ async function start(t) {
   };
   const button = name => [...document.querySelectorAll('button')].find(item => item.textContent === name);
   const text = () => document.body.textContent;
-  async function reaches(check, message) {
-    for (let elapsed = 0; elapsed < 1000; elapsed += 10) {
+  async function reaches(check, message, timeout = 1000) {
+    for (let elapsed = 0; elapsed < timeout; elapsed += 10) {
       if (check()) return;
       await new Promise(resolve => setTimeout(resolve, 10));
     }
@@ -149,6 +191,19 @@ async function start(t) {
   function incoming(data) {
     stream.dispatchEvent(new window.MessageEvent('refresh', { data }));
   }
+  function connect() {
+    stream.readyState = 1;
+    stream.onopen?.();
+  }
+  function disconnect() {
+    const previous = stream;
+    previous.readyState = 2;
+    return previous.onerror?.();
+  }
+  function online(value) {
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value });
+    window.dispatchEvent(new window.Event(value ? 'online' : 'offline'));
+  }
   async function openDraft() {
     [...document.querySelectorAll('summary')].find(entry => entry.textContent === 'Draft a handoff').parentElement.open = true;
     await reaches(() => button('Preview ' + handoffTitle), 'The draft should appear');
@@ -163,7 +218,7 @@ async function start(t) {
   await reaches(() => button(title), 'The card should appear');
   openCard();
   await reaches(() => button('Move card') && button('Post comment') && text().includes('No comments yet.'), 'Card controls should load');
-  return { window, document, server, button, text, reaches, column, moveCard, setComment, change, incoming, openDraft };
+  return { window, document, server, button, text, reaches, column, moveCard, setComment, change, incoming, connect, disconnect, online, openDraft };
 }
 
 test('a confirmed move stays visible when the board refresh fails', async t => {
@@ -375,4 +430,148 @@ test('a temporary board directory failure keeps the editor mounted', async t => 
   await reaches(() => text().includes('Board directory unavailable.'), 'Show the directory refresh failure');
   assert.equal(document.querySelector('textarea[name=description]'), description);
   assert.equal(description.value, 'Unsaved even when the board list cannot refresh');
+});
+
+test('live board refresh retains the complete loaded history when records arrive at the top', async t => {
+  const { server, button, reaches, text, incoming } = await start(t);
+  server.boardActivity = [4, 3, 2, 1].map(activity);
+  button('Board activity').click();
+  await reaches(() => button('Load older entries'), 'Load the first board history page');
+  button('Load older entries').click();
+  await reaches(() => text().includes('Activity 1'), 'Load the older board history page');
+  server.boardActivity = [8, 7, 6, 5, 4, 3, 2, 1].map(activity);
+  incoming('board');
+  await reaches(() => text().includes('Activity 8'), 'Display the latest board history');
+  assert.deepEqual(text().match(/Activity [1-8]/g), [8, 7, 6, 5, 4, 3, 2, 1].map(n => 'Activity ' + n));
+});
+
+test('marking a notification on an older page reconciles the server count and leaves the row visible', async t => {
+  const { document, server, button, reaches, text, incoming } = await start(t);
+  server.notifications = [4, 3, 2, 1].map(notice);
+  incoming('message');
+  await reaches(() => button('Load older notifications'), 'Load the first notifications page');
+  button('Load older notifications').click();
+  await reaches(() => text().includes('Notification 1'), 'Load the older notification');
+  const older = () => [...document.querySelectorAll('.notifications li')].find(row => row.textContent.includes('Notification 1'));
+  [...older().querySelectorAll('button')].find(item => item.textContent === 'Mark read').click();
+  await reaches(() => document.querySelector('.notifications summary').textContent.includes('3 unread'), 'Reconcile the authoritative unread count');
+  assert.ok(older(), 'The old notification must still be visible');
+  assert.ok(!older().textContent.includes('Unread'));
+});
+
+test('an offline and online cycle preserves an unsaved edit and refreshes the open board', async t => {
+  const { document, server, reaches, text, connect, online, change } = await start(t);
+  const titleField = () => document.querySelector('[aria-label="Card detail"] input[name=title]');
+  connect();
+  await reaches(() => text().includes('Live'), 'Announce the connected event stream');
+  change(titleField(), 'Unsubmitted card edit');
+  online(false);
+  await reaches(() => text().includes('Updates paused'), 'Show that live updates are paused');
+  server.card = { ...server.card, title: 'Saved during disconnect', version: 1 };
+  online(true);
+  await reaches(() => text().includes('Reconnecting'), 'Announce the connection attempt');
+  connect();
+  await reaches(() => text().includes('Updated by a teammate.'), 'Refresh the selected editor after reconnect');
+  assert.equal(titleField().value, 'Unsubmitted card edit');
+  assert.ok(text().includes('Live'));
+});
+
+test('the handoff inbox reorders a moved older row and removes a revoked one after refresh', async t => {
+  const { document, server, reaches, incoming } = await start(t);
+  const handoff = (id) => ({ id: 'handoff-' + id, title: 'Handoff ' + id, status: 'IN_PROGRESS', yourSide: 'REQUESTER', updatedAt: time(id) });
+  const inbox = document.querySelector('[aria-label="Handoff inbox"]');
+  const names = () => [...inbox.querySelectorAll('.history-list button')].map(item => item.textContent);
+  const older = () => [...inbox.querySelectorAll('button')].find(item => item.textContent === 'Load older entries');
+  server.handoffInbox = [4, 3, 2, 1].map(handoff);
+  incoming('handoff');
+  await reaches(() => older(), 'Load the first handoff page');
+  older().click();
+  await reaches(() => names().includes('Handoff 1'), 'Open the older handoff range');
+  server.handoffInbox = [{ ...handoff(1), status: 'ACCEPTED', updatedAt: time(6) }, handoff(4), handoff(3)];
+  incoming('access');
+  await reaches(() => names()[0] === 'Handoff 1', 'Refresh the ordered, currently authorized handoff range');
+  assert.deepEqual(names(), ['Handoff 1', 'Handoff 4', 'Handoff 3']);
+  assert.ok(inbox.textContent.includes('Accepted'));
+});
+
+test('an unavailable history cursor keeps the rows until the user refreshes explicitly', async t => {
+  const { server, button, reaches, text, incoming } = await start(t);
+  server.boardActivity = [5, 4, 3, 2, 1].map(activity);
+  button('Board activity').click();
+  await reaches(() => button('Load older entries'), 'Load board history');
+  button('Load older entries').click();
+  await reaches(() => text().includes('Activity 2'), 'Load the older page');
+  server.failOlderHistory = true;
+  server.boardActivity.unshift(activity(6));
+  incoming('board');
+  await reaches(() => button('Refresh history'), 'Offer an explicit cursor restart');
+  assert.ok(text().includes('Activity 2'));
+  assert.ok(!button('Load older entries'));
+  server.failOlderHistory = false;
+  button('Refresh history').click();
+  await reaches(() => text().includes('Activity 6'), 'Start at the current head');
+  assert.ok(!text().includes('Activity 2'));
+  assert.ok(button('Load older entries'));
+});
+
+test('a live event that interrupts pagination retains the requested page', async t => {
+  const { server, button, reaches, text, incoming } = await start(t);
+  server.boardActivity = [4, 3, 2, 1].map(activity);
+  button('Board activity').click();
+  await reaches(() => button('Load older entries'), 'Load the first board history page');
+  const waiting = deferred();
+  server.holdOlderHistory = waiting.promise;
+  button('Load older entries').click();
+  await reaches(() => server.historyReads === 2, 'Start loading the older page');
+  server.boardActivity.unshift(activity(5));
+  incoming('board');
+  await reaches(() => server.historyReads >= 4, 'Fetch the requested range again after the live event');
+  waiting.resolve();
+  await reaches(() => text().includes('Activity 5'), 'Render the refreshed range');
+  assert.deepEqual(text().match(/Activity [1-5]/g), [5, 4, 3, 2].map(n => 'Activity ' + n));
+});
+
+test('a late history page cannot populate a different board', async t => {
+  const { document, server, button, reaches, text } = await start(t);
+  server.boardActivity = [4, 3, 2, 1].map(activity);
+  button('Board activity').click();
+  await reaches(() => button('Load older entries'), 'Load the first board history page');
+  const waiting = deferred();
+  server.holdOlderHistory = waiting.promise;
+  button('Load older entries').click();
+  await reaches(() => server.historyReads === 2, 'Start the older request');
+  button(otherBoard.title).click();
+  await reaches(() => document.querySelector('.kanban h2')?.textContent === otherBoard.title, 'Switch to the authorized QA board');
+  waiting.resolve();
+  await Promise.resolve();
+  assert.ok(!text().includes('Activity 2'));
+});
+
+test('a failed stream reconnects automatically and signs out when the server rejects the session', async t => {
+  const { server, reaches, text, button, connect, disconnect } = await start(t);
+  connect();
+  await reaches(() => text().includes('Live'), 'Show a connected stream');
+  const connections = server.connections;
+  disconnect();
+  await reaches(() => text().includes('Reconnecting'), 'Show automatic reconnect in progress');
+  await reaches(() => server.connections === connections + 1, 'Open exactly one replacement connection', 2200);
+  connect();
+  await reaches(() => text().includes('Live'), 'Show the restored stream');
+  server.sessionExpired = true;
+  disconnect();
+  await reaches(() => button('Sign in'), 'Dispose of the expired session and show sign-in');
+  assert.ok(!text().includes('Release Pilot'));
+});
+
+test('manual Refresh checks the current view while a stream is reconnecting', async t => {
+  const { document, server, reaches, button, text, connect, disconnect, change } = await start(t);
+  connect();
+  await reaches(() => text().includes('Live'), 'Show a connected stream');
+  const titleField = () => document.querySelector('[aria-label="Card detail"] input[name=title]');
+  change(titleField(), 'Retain this unsaved title');
+  disconnect();
+  server.card = { ...server.card, title: 'Saved title from the server', version: 1 };
+  button('Refresh').click();
+  await reaches(() => text().includes('Updated by a teammate.'), 'Refresh the open card without a live event');
+  assert.equal(titleField().value, 'Retain this unsaved title');
 });

@@ -25,7 +25,7 @@ export function HandoffInbox({ workspaceId, selection, select, version, refresh 
 
 function SharedHandoff({ id, version, refresh, close }: { id: string; version: number; refresh: () => void; close: () => void }) {
   const path = '/handoffs/' + id;
-  const result = useData<Shared>(path, version);
+  const result = useData<Shared>(path, version, 'state', true);
   const handoff = result?.data;
   return <section className="panel" aria-label="Shared handoff">
     <div className="board-heading">

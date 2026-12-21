@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, get, type Session } from './api';
 
 export type LiveScope = 'state' | 'activity' | 'board' | 'access';
 type RefreshHint = 'board' | 'handoff' | 'message' | 'access';
+type ConnectionStatus = 'Live' | 'Reconnecting' | 'Updates paused';
 
 const versions = {
   state: createContext(0),
@@ -17,6 +18,8 @@ export function useLiveVersion(scope: LiveScope = 'state') {
 
 export function LiveUpdates({ children, onExpired }: { children: ReactNode; onExpired: () => void }) {
   const [version, setVersion] = useState({ state: 0, activity: 0, board: 0, access: 0 });
+  const [status, setStatus] = useState<ConnectionStatus>(() => navigator.onLine ? 'Reconnecting' : 'Updates paused');
+  const manualRefresh = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
     const seen = new Set<string>();
@@ -24,7 +27,10 @@ export function LiveUpdates({ children, onExpired }: { children: ReactNode; onEx
     let source: EventSource | undefined;
     let refreshTimer: number | undefined;
     let retryTimer: number | undefined;
-    let checking = false;
+    let openTimer: number | undefined;
+    let verifyTimer: number | undefined;
+    let verification: AbortController | undefined;
+    let attempts = 0;
     let disposed = false;
 
     function refresh(hint: RefreshHint) {
@@ -45,11 +51,61 @@ export function LiveUpdates({ children, onExpired }: { children: ReactNode; onEx
       }, 100);
     }
 
+    function disconnect() {
+      const connection = source;
+      source = undefined;
+      connection?.close();
+      verification?.abort();
+      verification = undefined;
+      window.clearTimeout(retryTimer);
+      window.clearTimeout(openTimer);
+      window.clearTimeout(verifyTimer);
+    }
+
+    async function reconnect(connection: EventSource) {
+      if (disposed || source !== connection) return;
+      disconnect();
+      if (!navigator.onLine) {
+        setStatus('Updates paused');
+        return;
+      }
+      attempts += 1;
+      setStatus(attempts >= 3 ? 'Updates paused' : 'Reconnecting');
+      const check = new AbortController();
+      verification = check;
+      verifyTimer = window.setTimeout(() => check.abort(), 5000);
+      try {
+        await get<Session>('/session', check.signal);
+      } catch (error) {
+        if (verification === check && !disposed && error instanceof ApiError && error.status === 401) {
+          disconnect();
+          onExpired();
+          return;
+        }
+      } finally {
+        if (verification === check) window.clearTimeout(verifyTimer);
+      }
+      if (disposed || verification !== check) return;
+      verification = undefined;
+      retryTimer = window.setTimeout(connect, 1000 * 2 ** Math.min(attempts - 1, 4));
+    }
+
     function connect() {
+      if (disposed || !navigator.onLine) return;
+      disconnect();
+      if (attempts < 3) setStatus('Reconnecting');
       const connection = new EventSource('/api/v1/events');
       source = connection;
-      connection.onopen = () => refresh('access');
+      openTimer = window.setTimeout(() => void reconnect(connection), 10000);
+      connection.onopen = () => {
+        if (disposed || source !== connection) return;
+        window.clearTimeout(openTimer);
+        attempts = 0;
+        setStatus('Live');
+        refresh('access');
+      };
       connection.addEventListener('refresh', (message: MessageEvent<string>) => {
+        if (disposed || source !== connection) return;
         const id = message.lastEventId;
         if (id && seen.has(id)) return;
         if (id) {
@@ -60,39 +116,51 @@ export function LiveUpdates({ children, onExpired }: { children: ReactNode; onEx
         const hint = message.data;
         refresh(hint === 'board' || hint === 'handoff' || hint === 'message' ? hint : 'access');
       });
-      connection.onerror = async () => {
-        if (disposed || checking) return;
-        checking = true;
-        try {
-          await get<Session>('/session');
-        } catch (error) {
-          if (!disposed && error instanceof ApiError && error.status === 401) {
-            connection.close();
-            onExpired();
-            return;
-          }
-        } finally {
-          checking = false;
-        }
-        if (!disposed && connection === source && connection.readyState === EventSource.CLOSED) {
-          retryTimer = window.setTimeout(connect, 2000);
-        }
-      };
+      connection.onerror = () => void reconnect(connection);
     }
 
+    function offline() {
+      disconnect();
+      window.clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+      pending.clear();
+      setStatus('Updates paused');
+    }
+
+    function online() {
+      attempts = 0;
+      connect();
+    }
+
+    manualRefresh.current = () => {
+      if (!navigator.onLine) return;
+      refresh('access');
+      if (!source || attempts >= 3) online();
+    };
+    window.addEventListener('online', online);
+    window.addEventListener('offline', offline);
     connect();
     return () => {
       disposed = true;
-      source?.close();
+      disconnect();
+      manualRefresh.current = undefined;
+      window.removeEventListener('online', online);
+      window.removeEventListener('offline', offline);
       window.clearTimeout(refreshTimer);
-      window.clearTimeout(retryTimer);
     };
   }, [onExpired]);
 
   return <versions.state.Provider value={version.state}>
     <versions.activity.Provider value={version.activity}>
       <versions.board.Provider value={version.board}>
-        <versions.access.Provider value={version.access}>{children}</versions.access.Provider>
+        <versions.access.Provider value={version.access}>
+          <div className="live-controls">
+            <span className="muted" role="status">{status}</span>
+            <button type="button" className="text-button" aria-label="Refresh live views"
+              onClick={() => manualRefresh.current?.()}>Refresh</button>
+          </div>
+          {children}
+        </versions.access.Provider>
       </versions.board.Provider>
     </versions.activity.Provider>
   </versions.state.Provider>;

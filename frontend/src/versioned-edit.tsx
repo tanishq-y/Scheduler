@@ -34,18 +34,18 @@ export function useEditableRecord<T extends Versioned>(path: string | null, revi
 
   useEffect(() => {
     if (!path) return;
-    let current = true;
-    get<T>(path).then((data) => {
-      if (current) setResult((previous) => previous?.path === path && previous.data && previous.data.version > data.version
+    const controller = new AbortController();
+    get<T>(path, controller.signal).then((data) => {
+      if (!controller.signal.aborted) setResult((previous) => previous?.path === path && previous.data && previous.data.version > data.version
         ? previous : { path, data });
     }).catch((error: unknown) => {
-      if (current) setResult((previous) => ({
+      if (!controller.signal.aborted) setResult((previous) => ({
         path,
         data: !accessLost(error) && previous?.path === path ? previous.data : undefined,
         error: errorMessage(error),
       }));
     });
-    return () => { current = false; };
+    return () => controller.abort();
   }, [path, revision]);
 
   function acceptSaved(data: T) {
