@@ -6,6 +6,8 @@ import { CardDetail } from './card-detail';
 import { ActionForm, field } from './forms';
 import { useLiveVersion } from './live-updates';
 import { confirmDiscardEdits } from './versioned-edit';
+import { StatusBadge } from './status-badge';
+import { useMediaQuery } from './responsive';
 
 type BoardChoice = { id: string; title: string };
 type MovePreview = {
@@ -26,11 +28,12 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
   boardId: string;
   boards: BoardChoice[];
   onDirectoryChange: () => void;
-  openHandoff: (id: string) => void;
+  openHandoff: (id: string, trigger: HTMLElement) => void;
   handoffRevision: number;
 }) {
   const path = '/boards/' + boardId;
   const live = useLiveVersion('board');
+  const compact = useMediaQuery('(max-width: 48rem)');
   const [filters, setFilters] = useState('');
   const [loaded, setSnapshot] = useState<Snapshot>();
   const [revision, setRevision] = useState(0);
@@ -89,7 +92,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
     setError('');
     load().catch((failure: unknown) => setError(errorMessage(failure)));
     return () => { requestCount.current++; };
-  }, [path, filters, live]);
+  }, [path, filters, live, handoffRevision]);
 
   function refreshBoard() {
     setError('');
@@ -177,27 +180,31 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
       {filters && <button type="reset" className="text-button" onClick={() => setFilters('')}>Clear filters</button>}
     </ActionForm>
     <div className="kanban-columns">
-      {snapshot.columns.map((column) => <section className="kanban-column" key={column.id}
-        onDragOver={snapshot.canWrite ? (event) => { if (dragged.current) event.preventDefault(); } : undefined}
-        onDrop={snapshot.canWrite ? (event) => drop(event, column, null) : undefined}>
+      {snapshot.columns.map((column) => <section className="kanban-column" key={column.id} aria-labelledby={'column-' + column.id}
+        onDragOver={snapshot.canWrite && !compact ? (event) => { if (dragged.current) event.preventDefault(); } : undefined}
+        onDrop={snapshot.canWrite && !compact ? (event) => drop(event, column, null) : undefined}>
         <div className="column-heading">
-          <h3>{column.title}</h3>
+          <h3 id={'column-' + column.id}>{column.title}</h3>
           {column.title !== categories[column.category] && <span className="muted">{categories[column.category]}</span>}
         </div>
         {snapshot.cards.filter((card) => card.columnId === column.id).map((card) => <article className="kanban-card" key={card.id}
-          draggable={snapshot.canWrite && !moving}
+          draggable={snapshot.canWrite && !moving && !compact}
           onDragStart={(event) => {
             dragged.current = card.id;
             event.dataTransfer.effectAllowed = 'move';
             event.dataTransfer.setData('text/plain', card.id);
           }}
           onDragEnd={() => { dragged.current = ''; }}
-          onDrop={snapshot.canWrite ? (event) => drop(event, column, card.id) : undefined}>
+          onDrop={snapshot.canWrite && !compact ? (event) => drop(event, column, card.id) : undefined}>
           <button id={'open-card-' + card.id} type="button" className="nav-button" aria-expanded={selected === card.id}
             onClick={() => {
               if (card.id !== selected && confirmDiscardEdits('/cards/' + selected)) setSelected(card.id);
             }}>{card.title}</button>
-          <p className="muted">{priorityText(card.priority)}{card.dueDate ? ' · Due ' + card.dueDate : ''}</p>
+          <div className="card-meta">
+            <p className="muted">{priorityText(card.priority)}{card.dueDate ? ' · Due ' + card.dueDate : ''}</p>
+            <CardHandoff summary={snapshot.gateSummaries?.[card.id]} canMove={snapshot.canWrite && column.category === 'TODO'}
+              title={card.title} openHandoff={openHandoff} />
+          </div>
           {card.assigneeId && <p className="muted">{snapshot.assignees.find((user) => user.id === card.assigneeId)?.email ?? 'Previous assignee'}</p>}
           {card.labelIds.length > 0 && <div className="card-tags">{snapshot.labels.filter((label) => card.labelIds.includes(label.id))
             .map((label) => <span key={label.id}>{label.name}</span>)}</div>}
@@ -221,6 +228,22 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
       <p>{entry.summary}</p><HistoryAuthor name={entry.actor} at={entry.createdAt} />
     </>} />}
   </section>;
+}
+
+function CardHandoff({ summary, canMove, title, openHandoff }: {
+  summary?: NonNullable<Snapshot['gateSummaries']>[string]; canMove: boolean; title: string;
+  openHandoff: (id: string, trigger: HTMLElement) => void;
+}) {
+  if (!summary) return null;
+  const { blockingCount, reviewHandoffId } = summary;
+  const pending = blockingCount + (blockingCount === 1 ? ' required handoff pending' : ' required handoffs pending');
+  return <div className="card-handoff">
+    {blockingCount > 0 ? <StatusBadge tone={reviewHandoffId ? 'waiting' : 'neutral'}>
+      {reviewHandoffId ? 'Blocked · ' + pending : pending}
+    </StatusBadge> : canMove && <StatusBadge tone="approved">Ready to move</StatusBadge>}
+    {reviewHandoffId && <button className="text-button" type="button" aria-label={'Open handoff review for ' + title}
+      onClick={(event) => openHandoff(reviewHandoffId, event.currentTarget)}>Open handoff review</button>}
+  </div>;
 }
 
 function ColumnSettings({ base, column, columns, refresh }: {

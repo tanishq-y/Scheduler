@@ -17,18 +17,18 @@ Consider an Engineering release card that needs a QA smoke test. Asha manages th
 | **Approve the evidence** | Ravi submits v1 and then v2. Scheduler records approval against the exact delivery ID. An attempt to approve superseded v1 returns HTTP `409`. |
 | **Move the card** | Asha can move the release card into **In progress** once every required handoff is resolved. A board admin can waive or replace a cancelled requirement and record the reason. |
 
-The live inbox keeps the participants up to date with shared messages, proposals, and decisions. The shared history traces the release from the original proposal through the accepted evidence.
+Open **Handoffs** to see what needs your action, what is waiting on another participant, and what has closed. Each open item shows the next actor and its agreed or proposed deadline. You can open the same review from the blocked card or the inbox. Shared history traces the release from the original proposal through the accepted evidence.
 
 ## What Scheduler does
 
 | Capability | What the release includes |
 | --- | --- |
-| Private Kanban boards | Workspace and board roles, configurable column names, drag-and-drop and keyboard card movement, assignees, priorities, due dates, labels, filters, comments, attachments, and activity history. |
-| Shared handoffs | Admin-configured routes between boards in the same workspace. The requester previews the brief and its attachments before publishing it to the receiving coordinator. |
+| Private Kanban boards | Workspace and board roles, configurable columns, assignees, priorities, due dates, labels, filters, comments, attachments, and activity. On narrow screens, cards group by column and **Move card** is available from the card detail. Viewers see **Read-only**. |
+| Shared handoffs | Routes connect boards in the same workspace. Admins check coordinator readiness in **Settings → Routes**. Requesters preview the brief and attachments before publishing. |
 | Deadline negotiation | Either participant can propose or counterpropose a date. The other side accepts the current proposal. The agreed deadline governs until a new one is accepted. |
-| Evidence review | The fulfiller submits numbered revisions with PDF or PNG attachments. The requester approves an exact revision or asks for changes. The handoff keeps the previous revisions and decisions in history. |
+| Evidence review | The fulfiller submits numbered revisions with PDF or PNG attachments. The requester approves an exact revision or asks for changes. Earlier revisions and decisions remain in history. On phones, review opens full-page with **Back** and a pinned action area. |
 | Card requirements | A card can have multiple required handoffs. Every requirement must be resolved before the card moves to an active or done column or is archived. A board admin can waive or replace a cancelled requirement and record the reason. |
-| Accounts and live collaboration | Invitation-based access, password reset, server-side sessions, shared messages, and an inbox with unread counts. Live updates respect current permissions and recover after a reconnect. |
+| Accounts and live collaboration | Invitation-based access, password reset, server-side sessions, shared messages, and notifications with unread counts. Live updates respect current permissions and recover after a reconnect. |
 
 ## Architecture
 

@@ -18,7 +18,7 @@ export function CardDetail({ id, snapshot, revision, onClose, onSave, refreshAft
   refreshAfterSave: () => Promise<void>;
   move: MoveCard;
   moving: boolean;
-  openHandoff: (id: string) => void;
+  openHandoff: (id: string, trigger: HTMLElement) => void;
 }) {
   const path = '/cards/' + id;
   const [refresh, setRefresh] = useState(0);

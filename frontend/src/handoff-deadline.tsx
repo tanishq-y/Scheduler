@@ -1,5 +1,5 @@
 import { field } from './forms';
-import type { Deadline } from './handoff-data';
+import { deadlineText, type Deadline } from './handoff-data';
 
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
@@ -18,6 +18,20 @@ export function readDeadline(data: FormData, saved?: Deadline): Deadline {
     timeZone: localZone,
     reason: field(data, 'reason'),
   };
+}
+
+export function HandoffDates({ committed, pending }: { committed: Deadline | null; pending: Deadline | null }) {
+  return <dl className="handoff-date-pair">
+    <div>
+      <dt>Agreed deadline</dt>
+      <dd>{committed ? <time dateTime={committed.deadline}>{deadlineText(committed.deadline, committed.timeZone)}</time>
+        : 'Awaiting agreement'}</dd>
+    </div>
+    {pending && <div className="proposed-date">
+      <dt>Pending deadline proposal</dt>
+      <dd><time dateTime={pending.deadline}>{deadlineText(pending.deadline, pending.timeZone)}</time></dd>
+    </div>}
+  </dl>;
 }
 
 export function DeadlineFields({ saved, edit }: {

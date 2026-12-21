@@ -1,111 +1,223 @@
-import { send } from './api';
+import { useEffect, useRef, useState } from 'react';
+import { errorMessage, send } from './api';
 import { AttachmentList, type Attachment } from './attachments';
 import { BoardHistory, HistoryAuthor } from './board-history';
 import { ActionForm, field } from './forms';
-import { deadlineText, sideLabel, statusLabels, type Event, type InboxItem, type Proposal, type Shared } from './handoff-data';
-import { DeadlineFields, readDeadline } from './handoff-deadline';
-import { HandoffEvidence } from './handoff-evidence';
+import { deadlineText, sideLabel, statusLabels, type Event, type InboxItem, type Shared } from './handoff-data';
+import { DeadlineFields, HandoffDates, readDeadline } from './handoff-deadline';
+import { canSubmitEvidence, EvidenceReviewActions, HandoffEvidence, SubmitEvidence, type Evidence } from './handoff-evidence';
+import { StatusBadge } from './status-badge';
 import { useData } from './use-data';
+import { usePagedHistory } from './paged-history';
+import { useMediaQuery } from './responsive';
 
-export function HandoffInbox({ workspaceId, selection, select, version, refresh }: {
-  workspaceId: string; selection: string; select: (id: string) => void; version: number; refresh: () => void;
+const handoffTones = {
+  AWAITING_AGREEMENT: 'waiting', IN_PROGRESS: 'neutral', IN_REVIEW: 'waiting', ACCEPTED: 'approved', CANCELLED: 'neutral',
+} as const;
+
+const inboxGroups = { NEEDS_YOU: 'Needs you', WAITING: 'Waiting', CLOSED: 'Closed' } as const;
+type InboxGroup = keyof typeof inboxGroups;
+const groups = Object.keys(inboxGroups) as InboxGroup[];
+
+export function HandoffInbox({ workspaceId, select, selected, version, refresh }: {
+  workspaceId: string; select: (id: string, trigger: HTMLElement) => void; selected?: string; version: number; refresh: () => void;
 }) {
+  const [active, setActive] = useState<InboxGroup>('NEEDS_YOU');
   return <section className="panel" aria-label="Handoff inbox">
     <div className="board-heading">
       <h2>Handoff inbox</h2>
       <button type="button" className="text-button" onClick={refresh}>Refresh handoffs</button>
     </div>
-    <BoardHistory<InboxItem> path={'/workspaces/' + workspaceId + '/handoffs'} version={version} liveScope="activity" empty="No shared handoffs yet." render={(item) => <>
-      <button type="button" className="nav-button" onClick={() => select(item.id)}>{item.title}</button>
-      <p className="muted">{statusLabels[item.status]} · {sideLabel(item.yourSide)}</p>
-    </>} />
-    {selection && <SharedHandoff key={selection} id={selection} version={version} refresh={refresh} close={() => select('')} />}
+    <div className="inbox-groups" role="group" aria-label="Handoff groups">
+      {groups.map((group) => <button key={group} id={'inbox-group-' + group} type="button" className="group-button"
+        aria-pressed={active === group} aria-controls={'inbox-results-' + group} onClick={() => setActive(group)}>{inboxGroups[group]}</button>)}
+    </div>
+    {groups.map((group) => <InboxResults key={group} group={group} active={active === group} path={'/workspaces/' + workspaceId + '/handoffs'}
+      version={version} selected={selected} select={select} showWaiting={() => {
+        setActive('WAITING');
+        document.getElementById('inbox-group-WAITING')?.focus();
+      }} />)}
   </section>;
 }
 
-function SharedHandoff({ id, version, refresh, close }: { id: string; version: number; refresh: () => void; close: () => void }) {
+function InboxResults({ group, active, path, version, selected, select, showWaiting }: {
+  group: InboxGroup; active: boolean; path: string; version: number; selected?: string;
+  select: (id: string, trigger: HTMLElement) => void; showWaiting: () => void;
+}) {
+  const { first, items, error, cursorInvalid, next, loading, loadOlder, refresh } =
+    usePagedHistory<InboxItem>(path + '?group=' + group, version, 'activity');
+  return <section id={'inbox-results-' + group} aria-labelledby={'inbox-group-' + group} hidden={!active}>
+    {error !== undefined && <p className="error" role="alert">{cursorInvalid
+      ? 'The older handoff position is unavailable. Refresh this group to start from the latest entries.' : errorMessage(error)}</p>}
+    {!first && !error && <p role="status">Loading handoffs…</p>}
+    {first && !items.length && !error && <div className="empty-state">
+      <p>{group === 'NEEDS_YOU' ? 'No handoffs need your action right now.'
+        : group === 'WAITING' ? 'No handoffs are waiting on another participant.' : 'No closed handoffs yet.'}</p>
+      {group === 'NEEDS_YOU' && <button type="button" className="text-button" onClick={showWaiting}>View Waiting</button>}
+    </div>}
+    {items.length > 0 && <ul className="history-list inbox-list" role="list">
+      {items.map((item) => <li key={item.id}>
+        <button type="button" className="nav-button" data-review-fallback={'inbox-group-' + group}
+          aria-current={item.id === selected ? 'true' : undefined}
+          onClick={(event) => select(item.id, event.currentTarget)}>{item.title}</button>
+        <p className="muted"><StatusBadge tone={handoffTones[item.status]}>{statusLabels[item.status]}</StatusBadge>
+          {' · '}{sideLabel(item.yourSide)}
+          {group !== 'CLOSED' && <> {' · Next: '}{item.nextActor ?? 'Either participant'}</>}</p>
+        <InboxDates item={item} />
+      </li>)}
+    </ul>}
+    {error !== undefined && <button type="button" className="text-button" disabled={loading} onClick={refresh}>Refresh group</button>}
+    {next && <button type="button" className="text-button" disabled={loading} onClick={loadOlder}>Load older entries</button>}
+  </section>;
+}
+
+function InboxDates({ item }: { item: InboxItem }) {
+  const { agreedDeadline, agreedTimeZone, proposedDeadline, proposedTimeZone } = item;
+  return <p className="muted">
+    {agreedDeadline && agreedTimeZone && <>Agreed <time dateTime={agreedDeadline}>{deadlineText(agreedDeadline, agreedTimeZone)}</time></>}
+    {proposedDeadline && proposedTimeZone && <>{agreedDeadline && ' · '}Proposed <time dateTime={proposedDeadline}>
+      {deadlineText(proposedDeadline, proposedTimeZone)}</time></>}
+    {(!agreedDeadline && !proposedDeadline || item.status === 'ACCEPTED' || item.status === 'CANCELLED') && <>
+      {(agreedDeadline || proposedDeadline) && ' · '}Updated <time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString()}</time>
+    </>}
+  </p>;
+}
+
+export function HandoffReview({ id, workspaceId, version, refresh, close }: {
+  id: string; workspaceId: string; version: number; refresh: () => void; close: () => void;
+}) {
   const path = '/handoffs/' + id;
   const result = useData<Shared>(path, version, 'state', true);
-  const handoff = result?.data;
-  return <section className="panel" aria-label="Shared handoff">
-    <div className="board-heading">
-      <h3>{handoff?.title ?? 'Shared handoff'}</h3>
-      <button type="button" className="text-button" onClick={close}>Close handoff</button>
-    </div>
-    {result?.error && <p role="alert" className="error">{result.error}</p>}
-    {!result && <p role="status">Loading handoff…</p>}
-    {handoff && <HandoffContent handoff={handoff} path={path} version={version} refresh={refresh} />}
-  </section>;
+  const handoff = result?.data && (!result.data.workspaceId || result.data.workspaceId === workspaceId) ? result.data : undefined;
+  const sheet = useRef<HTMLDialogElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const mobile = useMediaQuery('(max-width: 40rem)');
+  useEffect(() => {
+    const dialog = sheet.current;
+    dialog?.showModal();
+    title.current?.focus();
+    return () => dialog?.close();
+  }, []);
+
+  useEffect(() => {
+    const dialog = sheet.current;
+    const viewport = window.visualViewport;
+    if (!mobile || !dialog || !viewport) return;
+    const adjust = () => {
+      if (viewport.scale === 1) {
+        dialog.style.setProperty('--review-height', `${viewport.height}px`);
+        dialog.style.setProperty('--review-top', `${viewport.offsetTop}px`);
+      } else {
+        dialog.style.removeProperty('--review-height');
+        dialog.style.removeProperty('--review-top');
+      }
+    };
+    adjust();
+    viewport.addEventListener('resize', adjust);
+    viewport.addEventListener('scroll', adjust);
+    return () => {
+      viewport.removeEventListener('resize', adjust);
+      viewport.removeEventListener('scroll', adjust);
+      dialog.style.removeProperty('--review-height');
+      dialog.style.removeProperty('--review-top');
+    };
+  }, [mobile]);
+
+  return <dialog ref={sheet} className="review-sheet" aria-labelledby="review-sheet-title"
+    onCancel={(event) => { event.preventDefault(); close(); }}>
+    <header className="review-sheet-header">
+      <h2 id="review-sheet-title" ref={title} tabIndex={-1}>{handoff?.title ?? 'Handoff review'}</h2>
+      <div className="handoff-actions">
+        <button type="button" className="text-button" onClick={close}>{mobile ? 'Back' : 'Close handoff'}</button>
+        <button type="button" className="text-button" onClick={refresh}>Refresh handoff</button>
+      </div>
+    </header>
+    {handoff ? <HandoffContent handoff={handoff} path={path} version={version} refresh={refresh} failure={result?.error} />
+      : <div className="review-sheet-body">{result
+        ? <p role="alert" className="error">This handoff is unavailable in this workspace. {result.error}</p>
+        : <p role="status">Loading handoff…</p>}</div>}
+  </dialog>;
 }
 
-function HandoffContent({ handoff, path, version, refresh }: {
-  handoff: Shared; path: string; version: number; refresh: () => void;
+function HandoffContent({ handoff, path, version, refresh, failure }: {
+  handoff: Shared; path: string; version: number; refresh: () => void; failure?: string;
 }) {
   const open = handoff.status !== 'CANCELLED' && handoff.status !== 'ACCEPTED';
   const pending = handoff.pending;
+  const canSubmit = canSubmitEvidence(handoff);
+  const nextSide = handoff.nextSide ?? (handoff.status === 'IN_PROGRESS' ? 'FULFILLER' : handoff.status === 'IN_REVIEW' ? 'REQUESTER' : null);
+  const actor = handoff.participants.find(({ side }) => side === nextSide);
+  const evidence = useData<Evidence>(path + '/evidence', version, 'state', true);
+  const current = evidence?.data?.revisions.find((revision) => revision.id === evidence.data?.currentDeliveryId);
   const files = useData<Attachment[]>(path + '/attachments', version);
+  const uploads = useRef<HTMLDetailsElement>(null);
   return <>
-    <p>{statusLabels[handoff.status]}</p>
-    <p className="muted handoff-reference">Handoff {handoff.id}</p>
-    <h4>Shared brief</h4>
-    <p className="shared-brief">{handoff.brief}</p>
-    {files?.error && <p className="error" role="alert">{files.error}</p>}
-    {!!files?.data?.length && <AttachmentList files={files.data} />}
-    <dl className="handoff-facts">
-      {handoff.participants.map((person) => <div key={person.side}><dt>{sideLabel(person.side)}</dt><dd>{person.email}</dd></div>)}
-      <div><dt>Agreed deadline</dt><dd>{handoff.committed
-        ? deadlineText(handoff.committed.deadline, handoff.committed.timeZone) : 'Awaiting agreement'}</dd></div>
-      {open && <div><dt>Next action</dt><dd>{handoff.nextSide
-        ? handoff.canDecide ? 'Review the pending proposal.' : sideLabel(handoff.nextSide) + ' review is pending.'
-        : handoff.status === 'IN_PROGRESS' ? 'Fulfiller can submit evidence.'
-        : handoff.status === 'IN_REVIEW' ? 'Requester can review the current revision.'
-        : 'Either participant can propose a deadline.'}</dd></div>}
-    </dl>
-    {pending && <section className="handoff-setting">
-      <h4>Pending deadline proposal</h4>
-      <ProposalDetails proposal={pending} />
-      {handoff.canDecide && <div className="handoff-actions">
-        <ActionForm label="Accept deadline" action={async () => {
-          await send('/deadline-proposals/' + pending.id + '/accept');
-          refresh();
-        }} />
-        <ActionForm label="Decline deadline" action={async () => {
-          await send('/deadline-proposals/' + pending.id + '/decline');
-          refresh();
-        }} />
-      </div>}
-    </section>}
-    {open && <>
+    <div className="review-sheet-body">
+      {failure && <p role="alert" className="error">Couldn’t refresh the handoff. {failure}</p>}
+      <p><StatusBadge tone={handoffTones[handoff.status]}>{statusLabels[handoff.status]}</StatusBadge></p>
+      {open && <dl className="handoff-facts"><div><dt>Next actor</dt><dd>{actor?.email ?? 'Either participant'}</dd>
+        <dd className="muted">{handoff.nextSide ? 'Review the pending deadline proposal.' : handoff.status === 'IN_PROGRESS'
+          ? 'Submit delivery evidence.' : handoff.status === 'IN_REVIEW' ? 'Review the current revision.' : 'Propose a deadline.'}</dd></div></dl>}
+      <HandoffDates committed={handoff.committed} pending={pending} />
+      <HandoffEvidence evidence={evidence?.data} current={current} error={evidence?.error} />
+      {canSubmit && <SubmitEvidence handoff={handoff} version={version} refresh={refresh} detailsRef={uploads} />}
+      {pending && <section className="handoff-setting" aria-label="Pending deadline proposal actions">
+        <p className="muted">Proposal {pending.revision} · {pending.proposer}</p>
+        {pending.reason && <p className="shared-brief">{pending.reason}</p>}
+        {handoff.canDecide && <div className="handoff-actions">
+          <ActionForm label="Accept deadline" action={async () => {
+            await send('/deadline-proposals/' + pending.id + '/accept');
+            refresh();
+            return 'Deadline accepted.';
+          }} />
+          <ActionForm label="Decline deadline" action={async () => {
+            await send('/deadline-proposals/' + pending.id + '/decline');
+            refresh();
+          }} />
+        </div>}
+      </section>}
       <details className="handoff-setting">
-        <summary>{pending ? 'Counterpropose deadline' : 'Propose deadline'}</summary>
-        <ActionForm className="handoff-form" label="Send deadline proposal" resetOnSuccess action={async (data) => {
-          await send(path + '/deadline-proposals', { ...readDeadline(data), expectedVersion: handoff.version });
-          refresh();
-        }}><DeadlineFields /></ActionForm>
+        <summary>Shared brief</summary>
+        <p className="muted handoff-reference">Handoff {handoff.id}</p>
+        <p className="shared-brief">{handoff.brief}</p>
+        <dl className="handoff-facts">{handoff.participants.map((person) =>
+          <div key={person.side}><dt>{sideLabel(person.side)}</dt><dd>{person.email}</dd></div>)}</dl>
+        {files?.error && <p className="error" role="alert">{files.error}</p>}
+        {!!files?.data?.length && <AttachmentList files={files.data} />}
       </details>
-      <ActionForm className="handoff-form" label="Post shared message" resetOnSuccess action={async (data) => {
-        await send(path + '/messages', { body: field(data, 'body') });
-        refresh();
-      }}><label>Message<textarea name="body" maxLength={5000} required /></label></ActionForm>
-      {handoff.yourSide === 'REQUESTER' && <details className="handoff-setting">
-        <summary>Cancel handoff</summary>
-        <ActionForm className="handoff-form" label="Confirm cancellation" action={async (data) => {
-          await send(path + '/cancel', { reason: field(data, 'reason'), expectedVersion: handoff.version });
+      {open && <>
+        <details className="handoff-setting">
+          <summary>{pending ? 'Counterpropose deadline' : 'Propose deadline'}</summary>
+          <ActionForm className="handoff-form" label="Send deadline proposal" resetOnSuccess action={async (data) => {
+            await send(path + '/deadline-proposals', { ...readDeadline(data), expectedVersion: handoff.version });
+            refresh();
+          }}><DeadlineFields /></ActionForm>
+        </details>
+        <ActionForm className="handoff-form" label="Post shared message" resetOnSuccess action={async (data) => {
+          await send(path + '/messages', { body: field(data, 'body') });
           refresh();
-        }}><label>Cancellation reason<textarea name="reason" maxLength={1000} required /></label></ActionForm>
-      </details>}
-    </>}
-    <HandoffEvidence handoff={handoff} version={version} refresh={refresh} />
-    <h4>Shared history</h4>
-    <BoardHistory<Event> path={path + '/history'} version={version} liveScope="activity" empty="No shared activity yet." render={(item) => <HistoryEvent event={item} />} />
-  </>;
-}
-
-function ProposalDetails({ proposal }: { proposal: Proposal }) {
-  return <>
-    <p>{deadlineText(proposal.deadline, proposal.timeZone)}</p>
-    <p className="muted">Proposal {proposal.revision} · {proposal.proposer}</p>
-    {proposal.reason && <p className="shared-brief">{proposal.reason}</p>}
+        }}><label>Message<textarea name="body" maxLength={5000} required /></label></ActionForm>
+        {handoff.yourSide === 'REQUESTER' && <details className="handoff-setting">
+          <summary>Cancel handoff</summary>
+          <ActionForm className="handoff-form" label="Confirm cancellation" action={async (data) => {
+            await send(path + '/cancel', { reason: field(data, 'reason'), expectedVersion: handoff.version });
+            refresh();
+          }}><label>Cancellation reason<textarea name="reason" maxLength={1000} required /></label></ActionForm>
+        </details>}
+      </>}
+      <h3 className="handoff-setting">Shared history</h3>
+      <BoardHistory<Event> path={path + '/history'} version={version} liveScope="activity" empty="No shared activity yet." render={(item) => <HistoryEvent event={item} />} />
+    </div>
+    {handoff.yourSide === 'REQUESTER' && <EvidenceReviewActions handoff={handoff} evidence={evidence?.data}
+      current={current} unavailable={!!failure || !!evidence?.error} refresh={refresh} />}
+    {canSubmit && <footer className="review-actions">
+      <button type="button" onClick={() => {
+        if (uploads.current) {
+          uploads.current.open = true;
+          uploads.current.querySelector('summary')?.focus();
+        }
+      }}>Upload or submit evidence</button>
+    </footer>}
   </>;
 }
 
@@ -119,7 +231,9 @@ const eventLabels: Record<string, string> = {
 
 function HistoryEvent({ event }: { event: Event }) {
   return <>
-    <p><strong>{eventLabels[event.action] ?? event.action}</strong></p>
+    <p>{event.action === 'EVIDENCE_CHANGES_REQUESTED'
+      ? <StatusBadge tone="changes">{eventLabels[event.action]}</StatusBadge>
+      : <strong>{eventLabels[event.action] ?? event.action}</strong>}</p>
     <HistoryAuthor name={event.actor} at={event.createdAt} />
     {event.deadline && event.timeZone && <p>Proposal {event.proposalRevision} · {deadlineText(event.deadline, event.timeZone)}</p>}
     {event.reason && <p className="shared-brief">{event.reason}</p>}

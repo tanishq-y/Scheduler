@@ -83,7 +83,8 @@ class BoardWorkflow {
                 .param("board", board).query(Label.class).list();
         List<Assignee> assignees = jdbc.sql("SELECT u.id, u.email_normalized AS email " + ACTIVE_ASSIGNEES + " ORDER BY email")
                 .param("board", board).query(Assignee.class).list();
-        return new Snapshot(board(board), access.writesBoard(), access.managesBoard(), columns, cards, labels, assignees);
+        return new Snapshot(board(board), access.writesBoard(), access.managesBoard(), columns, cards, labels, assignees,
+                gates.summaries(actor, board, cards.stream().map(Card::id).toList()));
     }
 
     Card card(UUID actor, UUID cardId) {

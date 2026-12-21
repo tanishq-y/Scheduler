@@ -20,7 +20,7 @@ export function BoardHistory<T extends HistoryItem>({ path, version, empty, rend
     {error !== undefined && <p role="alert" className="error">{cursorInvalid
       ? 'The older history position is unavailable. Refresh history to start from the latest entries.' : errorMessage(error)}</p>}
     {!first && !error && items.length === 0 && <p role="status">Loading history…</p>}
-    {first && items.length === 0 && !error && <p className="muted">{empty}</p>}
+    {first && items.length === 0 && !error && <p className="empty-state">{empty}</p>}
     {items.length > 0 && <ul className="history-list">
       {items.map((item) => <li key={item.id}>{render(item)}</li>)}
     </ul>}

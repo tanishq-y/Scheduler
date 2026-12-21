@@ -54,15 +54,37 @@ class HandoffViews {
         return jdbc.sql(DRAFT_FIELDS + "WHERE h.id = :id").param("id", id).query(Draft.class).single();
     }
 
-    Page<InboxItem> inbox(UUID actor, UUID workspace, Cursor cursor) {
+    Page<InboxItem> inbox(UUID actor, UUID workspace, InboxGroup group, Cursor cursor) {
         policy.workspace(actor, workspace);
         List<InboxItem> rows = cursor(jdbc.sql("""
-                SELECT h.id, h.title, h.status, p.side AS your_side, h.updated_at
-                FROM handoffs h JOIN active_handoff_participants p ON p.handoff_id = h.id
-                WHERE h.workspace_id = :workspace AND p.user_id = :actor
-                    AND (CAST(:beforeAt AS timestamptz) IS NULL OR (h.updated_at, h.id) < (:beforeAt, :beforeId))
-                ORDER BY h.updated_at DESC, h.id DESC LIMIT :limit
-                """), cursor).param("workspace", workspace).param("actor", actor).query(InboxItem.class).list();
+                WITH inbox AS (
+                    SELECT h.id, h.title, h.status, p.side AS your_side, h.updated_at,
+                        proposal.proposer_id,
+                        CASE WHEN h.status IN ('ACCEPTED', 'CANCELLED') THEN NULL
+                             WHEN proposal.proposer_side = 'REQUESTER' THEN 'FULFILLER'
+                             WHEN proposal.proposer_side = 'FULFILLER' THEN 'REQUESTER'
+                             WHEN h.status = 'IN_REVIEW' THEN 'REQUESTER'
+                             WHEN h.status = 'IN_PROGRESS' THEN 'FULFILLER'
+                        END AS next_side,
+                        agreed.deadline AS agreed_deadline, agreed.time_zone AS agreed_time_zone,
+                        proposal.deadline AS proposed_deadline, proposal.time_zone AS proposed_time_zone
+                    FROM handoffs h JOIN active_handoff_participants p ON p.handoff_id = h.id
+                    LEFT JOIN deadline_proposals agreed ON agreed.id = h.committed_proposal_id
+                    LEFT JOIN deadline_proposals proposal ON proposal.handoff_id = h.id AND proposal.status = 'PENDING'
+                    WHERE h.workspace_id = :workspace AND p.user_id = :actor
+                        AND (CAST(:beforeAt AS timestamptz) IS NULL OR (h.updated_at, h.id) < (:beforeAt, :beforeId))
+                )
+                SELECT i.id, i.title, i.status, i.your_side, i.updated_at, u.email_normalized AS next_actor,
+                    i.agreed_deadline, i.agreed_time_zone, i.proposed_deadline, i.proposed_time_zone
+                FROM inbox i LEFT JOIN handoff_participants p ON p.handoff_id = i.id AND p.side = i.next_side
+                LEFT JOIN users u ON u.id = p.user_id
+                WHERE CAST(:group AS text) IS NULL OR :group = CASE
+                    WHEN i.status IN ('ACCEPTED', 'CANCELLED') THEN 'CLOSED'
+                    WHEN (i.next_side IS NULL OR i.next_side = i.your_side) AND i.proposer_id IS DISTINCT FROM :actor
+                        THEN 'NEEDS_YOU' ELSE 'WAITING' END
+                ORDER BY i.updated_at DESC, i.id DESC LIMIT :limit
+                """), cursor).param("workspace", workspace).param("actor", actor)
+                .param("group", group == null ? null : group.name()).query(InboxItem.class).list();
         return page(rows, item -> new Cursor(item.updatedAt(), item.id()));
     }
 
@@ -81,7 +103,7 @@ class HandoffViews {
         boolean canDecide = next == side && !jdbc.sql("""
                 SELECT proposer_id FROM deadline_proposals WHERE id = :id
                 """).param("id", pending.id()).query(UUID.class).single().equals(actor);
-        return new Shared(id, handoff.title(), handoff.brief(), handoff.status(), side, next, handoff.version(),
+        return new Shared(id, handoff.workspaceId(), handoff.title(), handoff.brief(), handoff.status(), side, next, handoff.version(),
                 participants, pending, committed, canDecide);
     }
 

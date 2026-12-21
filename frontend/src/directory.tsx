@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { send } from './api';
 import { ActionForm, field } from './forms';
 import { HandoffRecovery, HandoffRouteAdmin } from './handoff-admin';
 import { HandoffDrafts } from './handoff-drafts';
-import { HandoffInbox } from './handoff-inbox';
+import { HandoffInbox, HandoffReview } from './handoff-inbox';
 import { Kanban } from './kanban';
 import { Notifications, type Notification } from './notifications';
+import { StatusBadge } from './status-badge';
 import { useData } from './use-data';
 import { confirmDiscardEdits } from './versioned-edit';
+import { useWorkspaceRoute, workspaceHref, workspaceViews, type WorkspaceRoute } from './workspace-route';
 
 type WorkspaceRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
 type BoardRole = Exclude<WorkspaceRole, 'OWNER'>;
@@ -24,97 +26,164 @@ function display(value: string) {
   return value[0] + value.slice(1).toLowerCase();
 }
 
-export function Directory() {
-  const [selected, setSelected] = useState('');
-  const [navigation, setNavigation] = useState<Notification>();
-  const [version, setVersion] = useState(0);
-  const workspaces = useData<Workspace[]>('/workspaces', version, 'access', true);
-  const current = workspaces?.data?.find((workspace) => workspace.id === selected) ?? workspaces?.data?.[0];
+function follow(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  action();
+}
+
+export function Directory({ account }: { account: string }) {
+  const navigation = useWorkspaceRoute();
+  const { route, navigate } = navigation;
+  const [workspaceVersion, setWorkspaceVersion] = useState(0);
+  const workspaces = useData<Workspace[]>('/workspaces', workspaceVersion, 'access', true);
+  const current = route.workspace ? workspaces?.data?.find(({ id }) => id === route.workspace) : workspaces?.data?.[0];
+
+  useEffect(() => {
+    if (current && !route.workspace) navigation.setDefaultWorkspace(current.id);
+  }, [current?.id, route.workspace]);
+
+  function openNotification(entry: Notification) {
+    if (!entry.workspaceId) return;
+    const sameWorkspace = current?.id === entry.workspaceId;
+    navigate({ workspace: sameWorkspace ? route.workspace : entry.workspaceId, view: entry.handoffId ? 'handoffs' : 'boards',
+      board: entry.boardId ?? (sameWorkspace ? route.board : undefined), handoff: entry.handoffId ?? undefined });
+  }
 
   return <div className="directory">
     <aside className="sidebar">
       <nav aria-label="Workspaces">
         <h2>Workspaces</h2>
-        {workspaces?.data?.map((workspace) => <button key={workspace.id} className="nav-button"
-          aria-current={current?.id === workspace.id ? 'true' : undefined} onClick={() => {
-            if (workspace.id !== current?.id && confirmDiscardEdits()) setSelected(workspace.id);
-          }}>
-          {workspace.name}
-        </button>)}
+        {workspaces?.data?.map((workspace) => {
+          const target = { workspace: workspace.id, view: 'boards' } as const;
+          return <a key={workspace.id} className="nav-button" href={workspaceHref(target)}
+            aria-current={current?.id === workspace.id ? 'true' : undefined}
+            onClick={(event) => follow(event, () => { if (current?.id !== workspace.id) navigate(target); })}>{workspace.name}</a>;
+        })}
       </nav>
+      {current && <nav className="workspace-views" aria-label="Workspace views">
+        {(Object.keys(workspaceViews) as (keyof typeof workspaceViews)[])
+          .filter((view) => view !== 'settings' || current.role !== 'VIEWER').map((view) => {
+          const target = { ...route, view, handoff: undefined };
+          return <a key={view} className="nav-button" href={workspaceHref({ ...target, workspace: current.id })}
+            aria-current={route.view === view ? 'page' : undefined}
+            onClick={(event) => follow(event, () => navigate(target))}>{workspaceViews[view]}</a>;
+        })}
+      </nav>}
     </aside>
     <section className="workspace-content">
-      <Notifications onOpen={(entry) => {
-        if (entry.workspaceId && (entry.workspaceId === current?.id || confirmDiscardEdits())) {
-          setSelected(entry.workspaceId);
-          setNavigation({ ...entry });
-        }
-      }} />
+      <Notifications onOpen={openNotification} />
       {workspaces?.error && <p className="error" role="alert">{workspaces.error}</p>}
-      {current ? <WorkspacePanel key={current.id} workspace={current} refresh={() => setVersion((value) => value + 1)}
-          navigation={navigation?.workspaceId === current.id ? navigation : undefined} />
-        : workspaces?.data ? <><h1>Workspaces</h1><p>You have no active workspace memberships.</p></>
+      {current ? <WorkspacePanel key={current.id} workspace={current} account={account} {...navigation}
+        refreshWorkspace={() => setWorkspaceVersion((value) => value + 1)} />
+        : workspaces?.data ? <><h1>Workspaces</h1><p>{route.workspace && workspaces.data.length
+          ? 'This workspace is unavailable. Choose an accessible workspace.' : 'You have no active workspace memberships.'}</p></>
         : !workspaces?.error && <p role="status">Loading workspaces…</p>}
     </section>
   </div>;
 }
 
-function WorkspacePanel({ workspace, refresh, navigation }: {
-  workspace: Workspace; refresh: () => void; navigation?: Notification;
+function WorkspacePanel({ workspace, account, route, navigate, closeReview, refreshWorkspace }: {
+  workspace: Workspace; account: string; route: WorkspaceRoute; navigate: ReturnType<typeof useWorkspaceRoute>['navigate']; closeReview: () => void;
+  refreshWorkspace: () => void;
 }) {
   const [version, setVersion] = useState(0);
-  const [openBoard, setOpenBoard] = useState('');
-  const [openHandoff, setOpenHandoff] = useState('');
   const [handoffRevision, setHandoffRevision] = useState(0);
+  const [visitedInbox, setVisitedInbox] = useState(route.view === 'handoffs');
   const path = '/workspaces/' + workspace.id;
   const boards = useData<Board[]>(path + '/boards', version, 'board', true);
-  const board = boards?.data?.find((entry) => entry.id === openBoard && entry.canRead);
+  const lastBoardKey = `scheduler.board.${account}.${workspace.id}`;
+  const boardId = route.board ?? sessionStorage.getItem(lastBoardKey);
+  const board = boards?.data?.find((entry) => entry.id === boardId && entry.canRead);
   const admin = workspace.role === 'OWNER' || workspace.role === 'ADMIN';
+  const readOnly = workspace.role === 'VIEWER' || (route.view === 'boards' && board && !board.canWrite);
   const refreshBoards = () => setVersion((value) => value + 1);
   const refreshHandoffs = () => setHandoffRevision((value) => value + 1);
+  const trigger = useRef<HTMLElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const wasReviewing = useRef(false);
 
   useEffect(() => {
-    if (navigation?.boardId && navigation.boardId !== openBoard && confirmDiscardEdits()) setOpenBoard(navigation.boardId);
-    if (navigation?.handoffId) setOpenHandoff(navigation.handoffId);
-  }, [navigation]);
+    if (board) sessionStorage.setItem(lastBoardKey, board.id);
+  }, [board?.id, lastBoardKey]);
+
+  useEffect(() => {
+    if (route.view === 'handoffs') setVisitedInbox(true);
+  }, [route.view]);
+
+  useEffect(() => {
+    if (route.handoff) {
+      wasReviewing.current = true;
+      return;
+    }
+    if (!wasReviewing.current) return;
+    wasReviewing.current = false;
+    const previous = trigger.current;
+    trigger.current = null;
+    const frame = requestAnimationFrame(() => {
+      const fallback = previous?.dataset.reviewFallback && document.getElementById(previous.dataset.reviewFallback);
+      const destination = previous?.isConnected && !previous.closest('[hidden]') ? previous : fallback || heading.current;
+      destination?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [route.handoff]);
+
+  function openHandoff(id: string, button?: HTMLElement) {
+    trigger.current = button ?? heading.current;
+    navigate({ ...route, handoff: id });
+  }
 
   return <>
-    <h1>{workspace.name}</h1>
-    <p className="muted">{display(workspace.role)} · {workspace.timeZone}</p>
-    <section className="panel">
-      <h2>Boards</h2>
-      {boards?.error && <p className="error" role="alert">{boards.error}</p>}
-      {boards?.data?.length === 0 && <p>You have no boards in this workspace.</p>}
-      <ul className="board-list">
-        {boards?.data?.map((entry) => <li key={entry.id}>
-          {entry.canRead ? <button className="nav-button" onClick={() => {
-            if (entry.id !== openBoard && confirmDiscardEdits()) setOpenBoard(entry.id);
-          }}>{entry.title}</button>
-            : <><strong>{entry.title}</strong><span className="muted">Admin metadata</span></>}
-        </li>)}
-      </ul>
-      {admin && <ActionForm className="inline-form" label="Create board" confirmSubmit={() => confirmDiscardEdits()} action={async (data) => {
-        const created = await send<Board>(path + '/boards', { title: field(data, 'title') });
+    <h1 ref={heading} tabIndex={-1}>{workspace.name}</h1>
+    <div className="workspace-context">
+      <p className="muted">{display(workspace.role)} · {workspace.timeZone}</p>
+      {readOnly && <StatusBadge>Read-only</StatusBadge>}
+    </div>
+    <div hidden={route.view !== 'boards'}>
+      <section className="panel">
+        <h2>Boards</h2>
+        {boards?.error && <p className="error" role="alert">{boards.error}</p>}
+        {route.board && boards?.data && !board && <p className="empty-state">This board is unavailable. Choose an accessible board.</p>}
+        {boards?.data?.length === 0 && <p>You have no boards in this workspace.</p>}
+        <ul className="board-list">
+          {boards?.data?.map((entry) => <li key={entry.id}>
+            {entry.canRead ? <button className="nav-button" aria-current={board?.id === entry.id ? 'true' : undefined}
+              onClick={() => navigate({ ...route, board: entry.id, handoff: undefined })}>{entry.title}</button>
+              : <><strong>{entry.title}</strong><span className="muted">Admin metadata</span></>}
+          </li>)}
+        </ul>
+        {admin && <ActionForm className="inline-form" label="Create board" confirmSubmit={() => confirmDiscardEdits()} action={async (data) => {
+          const created = await send<Board>(path + '/boards', { title: field(data, 'title') });
+          refreshBoards();
+          navigate({ ...route, board: created.id }, { discardConfirmed: true });
+        }}><label>Board name<input name="title" maxLength={120} required /></label></ActionForm>}
+      </section>
+      {board && <BoardPanel key={board.id} boardId={board.id} boards={boards?.data ?? []} onChange={refreshBoards}
+        handoffRevision={handoffRevision} openHandoff={openHandoff} onPublished={(id) => { openHandoff(id); refreshHandoffs(); }} />}
+    </div>
+    {(visitedInbox || route.view === 'handoffs') && <div hidden={route.view !== 'handoffs'}>
+      <HandoffInbox workspaceId={workspace.id} select={openHandoff} selected={route.handoff} version={handoffRevision} refresh={refreshHandoffs} />
+    </div>}
+    {route.view === 'settings' && <section aria-label="Settings">
+      {admin && <HandoffRouteAdmin workspaceId={workspace.id} boards={boards?.data ?? []} />}
+      {board?.canManageMembers && <>
+        <HandoffRecovery boardId={board.id} onChange={refreshHandoffs} />
+        <section className="panel"><BoardMembers board={board} onChange={refreshBoards} /></section>
+      </>}
+      {admin && <WorkspaceMembers workspace={workspace} boards={boards?.data ?? []} onChange={() => {
         refreshBoards();
-        setOpenBoard(created.id);
-      }}><label>Board name<input name="title" maxLength={120} required /></label></ActionForm>}
-    </section>
-    <HandoffInbox workspaceId={workspace.id} selection={openHandoff} select={setOpenHandoff}
-      version={handoffRevision} refresh={refreshHandoffs} />
-    {admin && <HandoffRouteAdmin workspaceId={workspace.id} boards={boards?.data ?? []} />}
-    {board && <BoardPanel key={board.id} boardId={board.id} boards={boards?.data ?? []} onChange={refreshBoards}
-      handoffRevision={handoffRevision}
-      onHandoffsChange={refreshHandoffs} onPublished={(id) => { setOpenHandoff(id); refreshHandoffs(); }} />}
-    {admin && <WorkspaceMembers workspace={workspace} boards={boards?.data ?? []} onChange={() => {
-      refreshBoards();
-      refresh();
-    }} />}
+        refreshWorkspace();
+      }} />}
+      {!admin && !board?.canManageMembers && <p className="empty-state">Settings are available to workspace or board administrators.</p>}
+    </section>}
+    {route.handoff && <HandoffReview key={route.handoff} id={route.handoff} workspaceId={workspace.id}
+      version={handoffRevision} refresh={refreshHandoffs} close={closeReview} />}
   </>;
 }
 
-function BoardPanel({ boardId, boards, onChange, handoffRevision, onHandoffsChange, onPublished }: {
+function BoardPanel({ boardId, boards, onChange, handoffRevision, openHandoff, onPublished }: {
   boardId: string; boards: Board[]; onChange: () => void; handoffRevision: number;
-  onHandoffsChange: () => void; onPublished: (id: string) => void;
+  openHandoff: (id: string, trigger: HTMLElement) => void; onPublished: (id: string) => void;
 }) {
   const board = useData<Board>('/boards/' + boardId, 0, 'board', true);
   if (!board?.data) return board?.error ? <p className="error" role="alert">{board.error}</p> : <p role="status">Opening board…</p>;
@@ -122,13 +191,8 @@ function BoardPanel({ boardId, boards, onChange, handoffRevision, onHandoffsChan
   return <>
     {board.error && <p className="error" role="alert">{board.error}</p>}
     {board.data.canWrite && <HandoffDrafts boardId={boardId} onPublished={onPublished} />}
-    {board.data.canManageMembers && <HandoffRecovery boardId={boardId} onChange={onHandoffsChange} />}
-    <Kanban boardId={boardId} boards={boards} onDirectoryChange={onChange} openHandoff={onPublished}
+    <Kanban boardId={boardId} boards={boards} onDirectoryChange={onChange} openHandoff={openHandoff}
       handoffRevision={handoffRevision} />
-    {board.data.canManageMembers && <details className="panel">
-      <summary>Manage board members</summary>
-      <BoardMembers board={board.data} onChange={onChange} />
-    </details>}
   </>;
 }
 

@@ -40,10 +40,13 @@ function deferred() {
 }
 
 async function start(t) {
-  const dom = new JSDOM('<div id="root"></div>', { url: 'https://scheduler.test/', runScripts: 'outside-only' });
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://scheduler.test/', runScripts: 'outside-only', pretendToBeVisual: true });
   t.after(() => dom.window.close());
   const { window } = dom;
   const { document } = window;
+  window.scrollTo = (_x, y) => { window.scrollY = y; };
+  window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   const server = {
     card: { id: 'fixture', columnId: todo.id, title, description: '', priority: 'NORMAL', labelIds: [], version: 0 },
     secondCard: { id: 'second', columnId: todo.id, title: secondTitle, description: '', priority: 'NORMAL', labelIds: [], version: 0 },
@@ -58,6 +61,11 @@ async function start(t) {
     failBoardDirectory: false,
     boardActivity: [],
     handoffInbox: [],
+    handoffReview: undefined,
+    failHandoffRead: false,
+    evidence: undefined,
+    decisions: [],
+    decisionResponseLost: false,
     notifications: [],
     failOlderHistory: false,
     holdOlderHistory: undefined,
@@ -111,7 +119,15 @@ async function start(t) {
       case '/workspaces': return json([{ id: 'pilot', role: 'MEMBER', timeZone: 'UTC', name: 'Release Pilot' }]);
       case '/workspaces/pilot/boards':
         return server.failBoardDirectory ? json({ message: 'Board directory unavailable.' }, 503) : json([board, otherBoard]);
-      case '/workspaces/pilot/handoffs': return json(paginate(server.handoffInbox, query, 'updatedAt'));
+      case '/workspaces/pilot/handoffs': {
+        const group = query.get('group');
+        const grouped = server.handoffInbox.filter(item => {
+          const itemGroup = item.status === 'ACCEPTED' || item.status === 'CANCELLED' ? 'CLOSED'
+            : item.status === 'IN_PROGRESS' && item.yourSide === 'REQUESTER' ? 'WAITING' : 'NEEDS_YOU';
+          return !group || itemGroup === group;
+        });
+        return json(paginate(grouped, query, 'updatedAt'));
+      }
       case '/notifications': return json({ ...paginate(server.notifications, query), unreadCount: server.notifications.filter(entry => !entry.readAt).length });
       case '/boards/engineering': return json(board);
       case '/boards/engineering/activity':
@@ -127,7 +143,23 @@ async function start(t) {
         server.boardReads += 1;
         return server.failBoard
           ? json({ code: 'UNAVAILABLE', message: 'Board refresh unavailable.' }, 503)
-          : json({ board, canWrite: true, columns: [todo, active], cards: [server.card, server.secondCard], labels: [], assignees: [] });
+          : json({ board, canWrite: true, columns: [todo, active], cards: [server.card, server.secondCard], labels: [], assignees: [],
+            gateSummaries: server.handoffReview && { fixture: { blockingCount: 1, reviewHandoffId: server.handoffReview.id } } });
+      case '/handoffs/review':
+        if (server.failHandoffRead) return json({ message: 'Handoff refresh unavailable.' }, 503);
+        return server.handoffReview ? json(server.handoffReview) : json({ message: 'Unavailable' }, 404);
+      case '/handoffs/review/evidence': return json(server.evidence);
+      case '/handoffs/review/attachments': return json([]);
+      case '/handoffs/review/history': return json(page());
+      case '/handoffs/review/evidence/approve': {
+        const { deliveryId } = JSON.parse(options.body);
+        server.decisions.push(deliveryId);
+        server.evidence.acceptance = { deliveryRevisionId: deliveryId, approver: email };
+        server.evidence.canApprove = false;
+        server.handoffReview.status = 'ACCEPTED';
+        if (server.decisionResponseLost) throw new TypeError('Response lost');
+        return json({ id: deliveryId });
+      }
       case '/cards/fixture': return options.method === 'PATCH' ? patch('card', options.body) : json(server.card);
       case '/cards/second': return json(server.secondCard);
       case '/cards/fixture/attachments': return json([]);
@@ -476,22 +508,110 @@ test('an offline and online cycle preserves an unsaved edit and refreshes the op
   assert.ok(text().includes('Live'));
 });
 
-test('the handoff inbox reorders a moved older row and removes a revoked one after refresh', async t => {
-  const { document, server, reaches, incoming } = await start(t);
+test('inbox groups preserve older authorized rows across a refresh and move a closed item to Closed', async t => {
+  const { document, server, button, reaches, incoming } = await start(t);
+  document.querySelector('nav[aria-label="Workspace views"] a[href*="handoffs"]').click();
   const handoff = (id) => ({ id: 'handoff-' + id, title: 'Handoff ' + id, status: 'IN_PROGRESS', yourSide: 'REQUESTER', updatedAt: time(id) });
-  const inbox = document.querySelector('[aria-label="Handoff inbox"]');
-  const names = () => [...inbox.querySelectorAll('.history-list button')].map(item => item.textContent);
-  const older = () => [...inbox.querySelectorAll('button')].find(item => item.textContent === 'Load older entries');
-  server.handoffInbox = [4, 3, 2, 1].map(handoff);
+  const waiting = () => document.getElementById('inbox-results-WAITING');
+  const names = () => [...waiting().querySelectorAll('.history-list button')].map(item => item.textContent);
+  const older = () => [...waiting().querySelectorAll('button')].find(item => item.textContent === 'Load older entries');
+  server.handoffInbox = [5, 4, 3, 2, 1].map(handoff);
   incoming('handoff');
+  await reaches(() => button('View Waiting'), 'An empty Needs you explains the state and offers Waiting');
+  button('View Waiting').click();
   await reaches(() => older(), 'Load the first handoff page');
   older().click();
+  await reaches(() => names().includes('Handoff 2'), 'Read an older handoff page');
+  older().click();
   await reaches(() => names().includes('Handoff 1'), 'Open the older handoff range');
-  server.handoffInbox = [{ ...handoff(1), status: 'ACCEPTED', updatedAt: time(6) }, handoff(4), handoff(3)];
+  server.handoffInbox = [{ ...handoff(1), status: 'ACCEPTED', updatedAt: time(6) }, handoff(5), handoff(4), handoff(2)];
   incoming('access');
-  await reaches(() => names()[0] === 'Handoff 1', 'Refresh the ordered, currently authorized handoff range');
-  assert.deepEqual(names(), ['Handoff 1', 'Handoff 4', 'Handoff 3']);
-  assert.ok(inbox.textContent.includes('Accepted'));
+  await reaches(() => names().length === 3, 'Refresh the ordered, currently authorized handoff range');
+  assert.deepEqual(names(), ['Handoff 5', 'Handoff 4', 'Handoff 2']);
+  button('Closed').click();
+  await reaches(() => document.getElementById('inbox-results-CLOSED').textContent.includes('Handoff 1'), 'The completed handoff appears in Closed');
+});
+
+function reviewFixture(server) {
+  server.handoffReview = { id: 'review', workspaceId: 'pilot', title: 'Release handoff', brief: 'Release review',
+    status: 'IN_REVIEW', yourSide: 'REQUESTER', pending: null, committed: { deadline: time(10), timeZone: 'UTC' },
+    participants: [{ side: 'REQUESTER', email }, { side: 'FULFILLER', email: 'ravi@example.test' }] };
+  server.handoffInbox = [{ ...server.handoffReview, updatedAt: time(10) }];
+  server.evidence = { currentDeliveryId: 'revision-two', acceptance: null, canApprove: true, revisions: [2, 1].map(number => ({
+    id: number === 2 ? 'revision-two' : 'revision-one', revisionNumber: number, submitter: 'ravi@example.test',
+    description: 'Synthetic QA evidence', createdAt: time(number), files: [{ id: 'file-' + number, filename: 'same-name.pdf', byteSize: 5 }],
+  })) };
+}
+
+test('one board click opens the same review as the inbox and closing restores board focus and filters', async t => {
+  const { window, document, server, button, reaches, change, incoming } = await start(t);
+  reviewFixture(server);
+  const search = document.querySelector('input[name=q]');
+  change(search, 'release');
+  button('Apply filters').click();
+  incoming('board');
+  await reaches(() => button('Open handoff review'), 'The board offers a direct review link');
+  window.scrollY = 160;
+  const trigger = button('Open handoff review');
+  trigger.focus();
+  trigger.click();
+  await reaches(() => button('Approve v2'), 'Open the current review without visiting the inbox');
+  const panel = () => document.querySelector('dialog[open]');
+  assert.match(panel().textContent, /Next actorasha@example\.test.*Agreed deadline.*same-name\.pdf/s);
+  server.failHandoffRead = true;
+  button('Refresh handoff').click();
+  await reaches(() => panel().textContent.includes('Couldn’t refresh the handoff.'), 'Announce the failed refresh');
+  assert.match(panel().textContent, /Agreed deadline.*same-name\.pdf/s);
+  assert.equal(button('Approve v2').disabled, true);
+  server.failHandoffRead = false;
+  button('Refresh handoff').click();
+  await reaches(() => button('Approve v2')?.disabled === false, 'Enable decisions after a fresh read');
+  button('Close handoff').click();
+  await reaches(() => !panel() && document.activeElement === trigger, 'Close restores focus to the board trigger');
+  assert.equal(window.scrollY, 160);
+  document.querySelector('nav[aria-label="Workspace views"] a[href*="handoffs"]').click();
+  await reaches(() => button('Release handoff'), 'Load the handoff inbox');
+  button('Release handoff').click();
+  await reaches(() => button('Approve v2'), 'The inbox opens the same review');
+  assert.equal(panel().querySelector('h2').textContent, 'Release handoff');
+  server.handoffReview.status = 'IN_PROGRESS';
+  server.handoffInbox[0] = { ...server.handoffInbox[0], status: 'IN_PROGRESS' };
+  incoming('handoff');
+  await reaches(() => !document.querySelector('#inbox-results-NEEDS_YOU .history-list'), 'The selected item moves to Waiting');
+  assert.equal(panel().querySelector('h2').textContent, 'Release handoff');
+  button('Close handoff').click();
+  await reaches(() => !panel() && document.activeElement === button('Needs you'), 'A moved row returns focus to its group control');
+  document.querySelector('nav[aria-label="Workspace views"] a[href*="boards"]').click();
+  await reaches(() => window.scrollY === 160, 'Returning to Boards restores scroll');
+  assert.equal(document.querySelector('input[name=q]'), search);
+  assert.equal(search.value, 'release');
+});
+
+test('approval refuses a superseded UUID and checks a lost approval receipt without repeating the write', async t => {
+  const { server, button, text, reaches, incoming } = await start(t);
+  reviewFixture(server);
+  incoming('board');
+  await reaches(() => button('Open handoff review'), 'The review link should appear');
+  button('Open handoff review').click();
+  await reaches(() => button('Approve v2'), 'The original current revision should appear');
+  button('Approve v2').click();
+  await reaches(() => button('Confirm approval'), 'Show the specific revision confirmation');
+  server.evidence.currentDeliveryId = 'revision-three';
+  server.evidence.revisions.unshift({ ...server.evidence.revisions[0], id: 'revision-three', revisionNumber: 3 });
+  button('Confirm approval').click();
+  await reaches(() => text().includes('A newer revision is available'), 'Refresh the stale review without approving');
+  assert.deepEqual(server.decisions, []);
+  button('Cancel').click();
+  await reaches(() => button('Approve v3'), 'Offer the replacement revision');
+  button('Approve v3').click();
+  await reaches(() => button('Confirm approval'), 'Confirm the replacement revision explicitly');
+  server.decisionResponseLost = true;
+  button('Confirm approval').click();
+  await reaches(() => button('Check save status'), 'Offer a read after an unknown outcome');
+  assert.deepEqual(server.decisions, ['revision-three']);
+  button('Check save status').click();
+  await reaches(() => text().includes('Revision 3 approved.'), 'Confirm the saved revision from a fresh read');
+  assert.deepEqual(server.decisions, ['revision-three']);
 });
 
 test('an unavailable history cursor keeps the rows until the user refreshes explicitly', async t => {

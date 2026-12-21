@@ -19,10 +19,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 class HandoffRoutes {
     private static final String ROUTE_FIELDS = "SELECT id, source_board_id, target_board_id, alias, coordinator_id, enabled, version FROM handoff_routes ";
+    private static final String WRITES_BOARD = "board_role IN ('ADMIN', 'MEMBER') AND workspace_role <> 'VIEWER'";
     static final String ELIGIBLE_MEMBERS = """
             FROM active_board_members
-            WHERE board_id = :board AND board_role IN ('ADMIN', 'MEMBER') AND workspace_role <> 'VIEWER'
-            """;
+            WHERE board_id = :board AND %s
+            """.formatted(WRITES_BOARD);
 
     private final JdbcClient jdbc;
     private final AccessPolicy policy;
@@ -34,10 +35,19 @@ class HandoffRoutes {
         this.outbox = outbox;
     }
 
-    List<RouteAdmin> adminRoutes(UUID actor, UUID workspace) {
+    List<RouteReadiness> adminRoutes(UUID actor, UUID workspace) {
         policy.workspaceAdmin(actor, workspace);
-        return jdbc.sql(ROUTE_FIELDS + "WHERE workspace_id = :workspace ORDER BY lower(alias), id")
-                .param("workspace", workspace).query(RouteAdmin.class).list();
+        return jdbc.sql("""
+                SELECT r.id, r.source_board_id, r.target_board_id, r.alias, r.coordinator_id, r.enabled, r.version,
+                    source.archived_at IS NULL AS source_active, target.archived_at IS NULL AS target_active,
+                    coordinator.email_normalized AS active_coordinator_email
+                FROM handoff_routes r
+                JOIN boards source ON source.id = r.source_board_id
+                JOIN boards target ON target.id = r.target_board_id
+                LEFT JOIN active_board_members coordinator ON coordinator.board_id = r.target_board_id
+                    AND coordinator.user_id = r.coordinator_id AND %s
+                WHERE r.workspace_id = :workspace ORDER BY lower(r.alias), r.id
+                """.formatted(WRITES_BOARD)).param("workspace", workspace).query(RouteReadiness.class).list();
     }
 
     List<RouteAlias> aliases(UUID actor, UUID board) {

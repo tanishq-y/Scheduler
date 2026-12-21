@@ -5,7 +5,9 @@ import static com.scheduler.kanban.api.ApiProblem.forbidden;
 import static com.scheduler.kanban.api.ApiProblem.missing;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import com.scheduler.kanban.access.AccessPolicy;
 import com.scheduler.kanban.board.BoardActivity;
@@ -13,6 +15,7 @@ import com.scheduler.kanban.handoff.HandoffAccess.Row;
 import com.scheduler.kanban.handoff.HandoffModel.Side;
 import com.scheduler.kanban.handoff.HandoffModel.Status;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +37,24 @@ public class CardGates {
 
     public void requireClear(UUID card) {
         if (blockers(card) > 0) throw conflict("CARD_BLOCKED", "Resolve every required handoff before moving this card to an active or done column or archiving it.");
+    }
+
+    public Map<UUID, Summary> summaries(UUID actor, UUID board, List<UUID> cardIds) {
+        if (cardIds.isEmpty()) return Map.of();
+        return jdbc.sql("""
+                SELECT g.card_id, COUNT(*) FILTER (WHERE %1$s) AS blocking_count,
+                    (array_agg(h.id ORDER BY (%1$s) DESC, g.created_at, g.id)
+                        FILTER (WHERE p.user_id IS NOT NULL AND g.disposition = 'REQUIRED'))[1] AS review_handoff_id
+                FROM card_handoff_gates g JOIN handoffs h ON h.id = g.handoff_id
+                LEFT JOIN active_handoff_participants p ON p.handoff_id = h.id
+                    AND p.side = 'REQUESTER' AND p.user_id = :actor
+                WHERE g.board_id = :board AND g.card_id = ANY(:cards)
+                GROUP BY g.card_id
+                """.formatted(BLOCKING)).param("board", board).param("actor", actor)
+                .param("cards", new SqlArrayValue("uuid", cardIds.toArray()))
+                .query((row, index) -> Map.entry(row.getObject("card_id", UUID.class),
+                        new Summary(row.getInt("blocking_count"), row.getObject("review_handoff_id", UUID.class))))
+                .list().stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -140,4 +161,5 @@ public class CardGates {
 
     record GateList(int blockingCount, List<Gate> gates) {}
     record Gate(UUID id, String disposition, boolean blocking, boolean cancellationReview, UUID sharedHandoffId) {}
+    public record Summary(int blockingCount, UUID reviewHandoffId) {}
 }

@@ -55,7 +55,7 @@ function App() {
 
   return <>
     <header className="topbar">
-      <a href="/" className="brand">Kanban</a>
+      <a href="/" className="brand">Scheduler</a>
       {session && <div className="account"><span>{session.email}</span><button className="text-button" onClick={signOut}>Sign out</button></div>}
     </header>
     <main className={session && page === 'home' ? 'workspace-shell' : 'auth-shell'}>
@@ -70,7 +70,7 @@ function App() {
           }} /><button className="text-button" onClick={() => setPage('forgot')}>Request a new link</button></>
         : page === 'forgot' ? <><h1>Reset your password</h1><RequestReset />
             <button className="text-button" onClick={() => setPage('home')}>Back to sign in</button></>
-        : session ? <LiveUpdates onExpired={expireSession}><Directory /></LiveUpdates>
+        : session ? <LiveUpdates onExpired={expireSession}><Directory account={session.email} /></LiveUpdates>
         : <><h1>Sign in</h1><SignIn onSignedIn={setSession} />
             <button className="text-button" onClick={() => setPage('forgot')}>Forgot your password?</button></>}
     </main>

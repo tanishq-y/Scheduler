@@ -35,7 +35,7 @@ class HandoffController {
     }
 
     @GetMapping("/workspaces/{workspace}/handoff-routes")
-    List<RouteAdmin> routes(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID workspace) {
+    List<RouteReadiness> routes(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID workspace) {
         return routes.adminRoutes(actor.id(), workspace);
     }
 
@@ -94,9 +94,10 @@ class HandoffController {
 
     @GetMapping("/workspaces/{workspace}/handoffs")
     Page<InboxItem> inbox(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID workspace,
+            @RequestParam(required = false) InboxGroup group,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime beforeAt,
             @RequestParam(required = false) UUID beforeId) {
-        return views.inbox(actor.id(), workspace, new Cursor(beforeAt, beforeId));
+        return views.inbox(actor.id(), workspace, group, new Cursor(beforeAt, beforeId));
     }
 
     @GetMapping("/handoffs/{handoff}")

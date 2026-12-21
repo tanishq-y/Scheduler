@@ -25,12 +25,15 @@ final class HandoffModel {
     }
 
     enum ProposalStatus { PENDING, ACCEPTED, DECLINED, SUPERSEDED, CANCELLED }
+    enum InboxGroup { NEEDS_YOU, WAITING, CLOSED }
 
     record RouteInput(@NotNull UUID sourceBoardId, @NotNull UUID targetBoardId, @NotNull UUID coordinatorId,
             @NotBlank @Size(max = 120) String alias) {}
     record RouteChange(@NotNull UUID coordinatorId, @NotBlank @Size(max = 120) String alias, @NotNull Boolean enabled,
             @NotNull @PositiveOrZero Long expectedVersion) {}
     record RouteAdmin(UUID id, UUID sourceBoardId, UUID targetBoardId, String alias, UUID coordinatorId, boolean enabled, long version) {}
+    record RouteReadiness(UUID id, UUID sourceBoardId, UUID targetBoardId, String alias, UUID coordinatorId, boolean enabled,
+            long version, boolean sourceActive, boolean targetActive, String activeCoordinatorEmail) {}
     record RouteAlias(UUID id, String alias) {}
     record Candidate(UUID id, String email) {}
 
@@ -54,9 +57,10 @@ final class HandoffModel {
     record Participant(Side side, String email) {}
     record Proposal(UUID id, int revision, Side proposerSide, String proposer, OffsetDateTime deadline,
             String timeZone, String reason, ProposalStatus status) {}
-    record Shared(UUID id, String title, String brief, Status status, Side yourSide, Side nextSide, long version,
+    record Shared(UUID id, UUID workspaceId, String title, String brief, Status status, Side yourSide, Side nextSide, long version,
             List<Participant> participants, Proposal pending, Proposal committed, boolean canDecide) {}
-    record InboxItem(UUID id, String title, Status status, Side yourSide, OffsetDateTime updatedAt) {}
+    record InboxItem(UUID id, String title, Status status, Side yourSide, OffsetDateTime updatedAt, String nextActor,
+            OffsetDateTime agreedDeadline, String agreedTimeZone, OffsetDateTime proposedDeadline, String proposedTimeZone) {}
     record Recovery(UUID id, Side side, Status status, UUID userId, String email, long version) {}
     record Event(UUID id, String actor, String action, String details, Integer proposalRevision, Integer deliveryRevision,
             OffsetDateTime deadline, String timeZone, String reason, OffsetDateTime createdAt) {}

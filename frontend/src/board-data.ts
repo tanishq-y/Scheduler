@@ -28,6 +28,7 @@ export type Snapshot = {
   cards: Card[];
   labels: { id: string; name: string }[];
   assignees: { id: string; email: string }[];
+  gateSummaries?: Record<string, { blockingCount: number; reviewHandoffId: string | null }>;
 };
 export type MoveCard = (card: Card, columnId: string, beforeId: string | null) => Promise<void>;
 export type Comment = { id: string; author: string; body: string; createdAt: string };

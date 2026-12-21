@@ -19,7 +19,7 @@ export function AttachmentList({ files, discard }: { files: Attachment[]; discar
   if (!files.length) return <p className="muted">No attachments.</p>;
   return <ul className="board-list">
     {files.map((file) => <li key={file.id}>
-      <a href={'/api/v1/files/' + file.id} download>{file.filename}</a>
+      <a className="attachment-name" href={'/api/v1/files/' + file.id} download>{file.filename}</a>
       <span className="muted"> {Math.ceil(file.byteSize / 1024)} KiB</span>
       {discard && <ActionForm className="inline-form" label={'Remove ' + file.filename}
         action={() => discard(file.id)} />}

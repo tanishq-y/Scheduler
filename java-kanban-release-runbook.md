@@ -75,6 +75,28 @@ After deploying, use a synthetic handoff to upload and submit a small PNG and PD
 
 Use a linked synthetic card in To do to verify the approval and move sequence. As the requester, open the card and try **Move card** to In progress while the required handoff is awaiting review. Confirm the move is blocked. Approve the current revision under **Delivery evidence**, reopen the card, and confirm the blocker is cleared while the card is still in To do. Choose In progress under **Move to column**, select **Move card**, and check the destination and card activity from a fresh sign-in. [Hosted verification results](java-kanban-progress.md#qa-review-and-paper--iris-workplan)
 
+### Verify evidence revisions and two required handoffs
+
+1. As Asha, publish two synthetic handoffs through the existing Engineering-to-QA route and require both on one new To do card. Confirm the card shows two blockers and Ravi can open the shared brief.
+2. As Ravi, submit v1. As Asha, open the v1 review in two sessions and request changes in one. As Ravi, submit v2 with the revised file. In the older review, try to approve v1 and confirm the stale-revision message. Refresh the other review, confirm both revisions appear, and approve v2.
+3. Check that the card shows one remaining blocker. Try **Move card** to In progress and confirm the card stays in To do. Cancel the disposable second handoff and check that its requirement still blocks the move.
+4. As Engineering board admin, waive the cancelled synthetic requirement with a reason. Confirm the card stays in To do until you choose **Move card**. From a fresh sign-in, confirm the destination, one v2 acceptance, the waiver actor and reason, and one successful move in history. [WF-01 verification](java-kanban-progress.md#wf-01--verify-the-full-handoff-with-two-required-gates)
+
+### Verify the board-to-handoff review
+
+1. In an isolated Compose demo, use a synthetic To do card with a required handoff. As requester, filter the board and choose **Open handoff review** on the card. Verify the next actor, agreed and proposed dates, current filename, and revision. Close the sheet and check focus and filters. Open the same item from **Handoffs** and verify the same details.
+2. Approve the current revision, then confirm the exact file. Verify **Ready to move** on the card in **To do**. Open the card and use **Move card** to send it to **In progress**. With a second pending requirement on a separate fixture, confirm the move is rejected and the card stays in **To do**.
+3. Sign in as the board viewer. Check the neutral count and open the requester’s review URL. The detail should report that the handoff is unavailable. Sign in as QA and check that **Upload or submit evidence** opens the upload form.
+4. For the storage check, pause only the isolated stack’s RustFS service after typing a synthetic QA draft. Attempt the upload and verify the storage message and unchanged draft. Restart the service, retry the upload, and submit the evidence. As requester, check that a change request appears in shared history. [UX-02B verification](java-kanban-progress.md#ux-02b--open-handoff-review-from-the-board)
+
+### Verify the grouped inbox, route settings, and mobile review
+
+1. Start an isolated Compose project and check `/actuator/health/readiness`. Use a requester, a coordinator, an admin, and a viewer. Set up a linked card in a renamed column, a handoff awaiting evidence review, a closed handoff, and more than 25 handoffs waiting on the coordinator.
+2. As requester, verify **Needs you**, **Waiting**, and **Closed** in **Handoffs**. Check the title, next actor, and timezone on the date. In **Waiting**, choose **Load older entries**, open the oldest result, and choose **Refresh handoff**. Confirm the review stays open and that both loaded pages are still available after returning. Approve the reviewable evidence and check the numbered approval confirmation, the entry in **Closed**, and the **View Waiting** shortcut from empty **Needs you**.
+3. As admin, check **Ready** under **Settings → Routes**. Suspend the synthetic coordinator’s membership on one receiving board and refresh. The affected route should show **No active coordinator**. Select an eligible writer, save, and reload to confirm **Ready**. Sign in as a viewer and verify the **Read-only** label and the absence of write and private review controls.
+4. Check the desktop board, the grouped board and overlay at 768 px, and the full-page review at 390 and 320 px. Open review by keyboard from both the card and the inbox. Check visible focus, then return to the original trigger or its group if the row moved. Confirm the board filter and loaded inbox pages survive. Reduce the viewport height with the change-request form open and tab through the field and pinned actions, including the required-field error.
+5. Repeat a review at 200% browser zoom and with touch emulation. Check the accessible names and reading order for the group controls, next actor, dates, dialog, and decisions. Record the browser, widths, and whether touch, the phone keyboard, and screen-reader output were tested on a real device. [UX-02C verification](java-kanban-progress.md#ux-02c--group-the-inbox-and-support-mobile-review)
+
 ### Verify board saves and refreshes
 
 Run `npm --prefix frontend test` to exercise a failed refresh after a committed write, a server rejection, and a lost response in isolation. For the hosted smoke check, use a synthetic card. Post one comment, move the card from To do to In progress, and refresh the board. A fresh sign-in should show the same destination, one copy of the comment, and one move in the card history. Keep fault injection in the local tests.

@@ -388,6 +388,8 @@ class KanbanRuntimeTest {
                     "alias", "QA evidence", "coordinatorId", ravi));
             assertThat(engineering.get(sourcePath + "/handoff-routes").body()).contains("QA evidence")
                     .doesNotContain(target, "ravi@example.test", "Private QA workflow");
+            assertThat(read(engineering, routes).valueStream().filter(item -> item.path("id").asText().equals(route))
+                    .findFirst().orElseThrow().path("activeCoordinatorEmail").asText()).isEqualTo("ravi@example.test");
 
             String column = read(engineering, sourcePath + "/kanban").path("columns").path(0).path("id").asText();
             String privateCard = createdId(engineering, sourcePath + "/columns/" + column + "/cards",
@@ -425,6 +427,13 @@ class KanbanRuntimeTest {
             assertThat(recovery.get(sourcePath + "/handoff-participants").body()).contains(draft)
                     .doesNotContain("Share the QA", target, "ravi@example.test", privateCard);
             assertThat(read(qa, workspace + "/handoffs").path("items").path(0).path("id").asText()).isEqualTo(draft);
+            String inbox = workspace + "/handoffs?group=";
+            var qaAction = read(qa, inbox + "NEEDS_YOU").path("items").path(0);
+            assertThat(qaAction.path("id").asText()).isEqualTo(draft);
+            assertThat(qaAction.path("nextActor").asText()).isEqualTo("ravi@example.test");
+            assertThat(qaAction.path("proposedTimeZone").asText()).isEqualTo("Asia/Kolkata");
+            assertThat(read(engineering, inbox + "WAITING").path("items").path(0).path("id").asText()).isEqualTo(draft);
+            assertThat(read(qa, inbox + "WAITING").path("items").size()).isZero();
 
             String initial = read(qa, handoff).path("pending").path("id").asText();
             assertThat(decide(engineering, initial, "accept")).isEqualTo(403);
@@ -467,6 +476,9 @@ class KanbanRuntimeTest {
             assertThat(qa.status(handoff)).isEqualTo(404);
             assertThat(qa.status(handoff + "/history")).isEqualTo(404);
             assertThat(read(qa, workspace + "/handoffs").path("items").size()).isZero();
+            assertThat(read(qa, inbox + "WAITING").path("items").size()).isZero();
+            assertThat(read(engineering, routes).valueStream().filter(item -> item.path("id").asText().equals(route))
+                    .findFirst().orElseThrow().path("activeCoordinatorEmail").isNull()).isTrue();
             var unavailable = engineering.send("POST", "/handoffs/" + another + "/publish", Map.of("expectedVersion", 0),
                     Map.of("Idempotency-Key", UUID.randomUUID().toString()));
             assertThat(unavailable.statusCode()).isEqualTo(409);
@@ -484,6 +496,7 @@ class KanbanRuntimeTest {
             assertThat(qa.send("POST", handoff + "/cancel", Map.of("reason", "Release moved to another cycle",
                     "expectedVersion", version(qa, handoff))).statusCode()).isEqualTo(204);
             assertThat(read(recovery, handoff).path("status").asText()).isEqualTo("CANCELLED");
+            assertThat(read(recovery, inbox + "CLOSED").path("items").path(0).path("id").asText()).isEqualTo(draft);
             assertThat(read(recovery, handoff).path("pending").isNull()).isTrue();
             assertThat(recovery.get(handoff + "/history").body()).contains("Release moved to another cycle", "ravi@example.test");
             assertThat(engineering.send("PATCH", routes + "/" + route, Map.of("alias", "QA evidence", "enabled", false,
@@ -537,6 +550,13 @@ class KanbanRuntimeTest {
             assertThat(download.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
             assertThat(read(viewer, card + "/handoff-gates").path("blockingCount").asInt()).isEqualTo(1);
             assertThat(read(viewer, card + "/handoff-gates").path("gates").size()).isZero();
+            String cardId = card.substring(card.lastIndexOf('/') + 1);
+            var viewerSummary = read(viewer, fixture.source() + "/kanban").path("gateSummaries").path(cardId);
+            assertThat(viewerSummary.path("blockingCount").asInt()).isEqualTo(1);
+            assertThat(viewerSummary.path("reviewHandoffId").isNull()).isTrue();
+            var requesterSummary = read(engineer, fixture.source() + "/kanban").path("gateSummaries").path(cardId);
+            assertThat(requesterSummary.path("reviewHandoffId").asText()).isEqualTo(handoff.substring(handoff.lastIndexOf('/') + 1));
+            assertThat(viewer.status(handoff)).isEqualTo(404);
             assertThat(viewer.status("/files/" + copy)).isEqualTo(404);
             assertThat(move(engineer, card, fixture.done())).isEqualTo(409);
 

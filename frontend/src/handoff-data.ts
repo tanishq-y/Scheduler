@@ -3,15 +3,19 @@ export type Candidate = { id: string; email: string };
 export type RouteAlias = { id: string; alias: string };
 export type Route = RouteAlias & {
   sourceBoardId: string; targetBoardId: string; coordinatorId: string; enabled: boolean; version: number;
+  sourceActive: boolean; targetActive: boolean; activeCoordinatorEmail: string | null;
 };
 export type Deadline = { deadline: string; timeZone: string; reason: string };
 export type Draft = Deadline & { id: string; routeId: string; routeAlias: string; title: string; brief: string; version: number };
 export type Side = 'REQUESTER' | 'FULFILLER';
 export type Status = 'AWAITING_AGREEMENT' | 'IN_PROGRESS' | 'IN_REVIEW' | 'ACCEPTED' | 'CANCELLED';
-export type InboxItem = { id: string; title: string; status: Status; yourSide: Side; updatedAt: string };
+export type InboxItem = {
+  id: string; title: string; status: Status; yourSide: Side; updatedAt: string; nextActor: string | null;
+  agreedDeadline: string | null; agreedTimeZone: string | null; proposedDeadline: string | null; proposedTimeZone: string | null;
+};
 export type Proposal = Deadline & { id: string; revision: number; proposerSide: Side; proposer: string };
 export type Shared = {
-  id: string; title: string; brief: string; status: Status; yourSide: Side; nextSide: Side | null;
+  id: string; workspaceId?: string; title: string; brief: string; status: Status; yourSide: Side; nextSide: Side | null;
   version: number; participants: { side: Side; email: string }[]; pending: Proposal | null;
   committed: Proposal | null; canDecide: boolean;
 };

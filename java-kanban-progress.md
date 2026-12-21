@@ -207,12 +207,14 @@ The December 20 QA review puts hosted evidence storage first. The implementation
 | --- | --- | --- |
 | QA-00 | Baseline captured | Frontend dependency install, TypeScript check, Vite build and Maven verification passed on `997cd270039499a8965068958782bfc6c973ba4a`. Maven reported 19 passing tests. The isolated Compose baseline used image `a153e6a7ad4e`, HTTPS on port `18843`, and Mailpit on `18825`. |
 | QA-01 | Upload and download verified in production | Railway deployment `fa2bcd4f-c44a-4fc3-8bea-5926d1e29321` ran commit `7601b6c` with the private bucket configured. The backend readiness check returned `UP`. Ravi uploaded and submitted a synthetic PNG and PDF on the live site. Asha downloaded both with matching bytes from a fresh session. The viewer received `404` and a signed-out request received `401` for each file. |
-| WF-01 | Main workflow passed in staging | Separate authenticated sessions exercised all four roles, the initial move block, deadline negotiation, PNG v1, changes requested, PDF v2, rejection of a stale v1 decision, and a manual move after v2 was approved. The authorized downloads matched the source bytes. A fresh session could see both revisions, and the viewer could not read the shared evidence. |
+| WF-01 | Revision and two-gate workflow passed in staging and production | The current v2 was accepted exactly once. The second gate blocked movement both before and after cancellation. A board-admin waiver cleared it, and a separate Move card action persisted. |
 | QA-02 | Verified in isolation and on the live site | Six regression tests passed. Vercel served the verified build from `a01a943`. A live synthetic card retained one comment and one move to In progress after refresh and a fresh sign-in. |
 | QA-03 | Verified in isolation and on the live site | A hosted board event reached both open editors, and both retained their unsaved values. Compared and reapplied edits saved at the reviewed versions while preserving the second session's changes to untouched fields. |
-| QA-04 | Regression tests passed, hosted check pending | Opened history and notification ranges are revalidated by cursor and merged by ID. The app shows Live, Reconnecting, or Updates paused and refreshes the current view when the stream is restored. |
-| UX-01 | Prototype path mapped | Test blocked card → current v2 review → confirmation → ready to move → manual Move. Branch through v1 changes requested, QA resubmission, a second remaining gate, and mobile Back. Verify the edges in the [existing Stitch project](https://stitch.google.com/projects/12370188924504600666?hl=en_US) when it is accessible. |
-| UX-02 | Pending | Implement the review panel and responsive board after workflow and reliability checks. |
+| QA-04 | Verified in isolation and on the live site | The live test opened two notification pages with 26 rows. An incoming event and a reconnect brought the total to 28 without losing or duplicating a row. The open board refreshed and both unsaved editors retained their text. |
+| UX-01 | Prototype verified · viewer sessions pending | The existing Stitch desktop and mobile artboards passed the blocked card, v2 approval, and explicit move walkthrough. The [verification and handoff](#ux-01--stitch-prototype-click-through) include scenario results, captures, and the viewer-session script. |
+| UX-02A | Verified locally | Paper & Iris theme and shared components passed the Compose smoke, browser checks, and 21 frontend tests. See [tokens and checks](#ux-02a--apply-paper--iris-tokens). |
+| UX-02B | Verified with Docker Compose | The board and inbox open the same review sheet. Browser checks confirmed exact v2 approval, focus return, a separate move, a remaining gate, viewer privacy, and QA upload recovery. See [workflow verification](#ux-02b--open-handoff-review-from-the-board). |
+| UX-02C | Verified with Docker Compose | Verified the grouped inbox, route readiness and repair, read-only viewer board, responsive review, keyboard focus, Chrome zoom, and touch emulation. See [verification details](#ux-02c--group-the-inbox-and-support-mobile-review). |
 | REL-01 | Hosted evidence and movement check passed | The linked Engineering card rejected a move to In progress before approval. Approving the current evidence cleared the required handoff while the card stayed in To do. A separate move put it in In progress, and a fresh session confirmed the column, accepted revision, and move history. |
 
 The [hosted frontend](https://scheduler-vv2f.vercel.app/) served `index-Da6Oqu-1.js`, which matched the SHA-256 of the local baseline build. All four hosted accounts signed in, saw their expected board scope, and signed out. Vercel deployment identity remains unverified separately from the bundle match. These checks used normal application API requests with separate test sessions.
@@ -252,3 +254,121 @@ The old build lost loaded board activity on a new event and discarded older noti
 The app announces **Live**, **Reconnecting**, or **Updates paused**. **Refresh** checks the current views when the API is reachable. Reconnect revalidates the open views while their card and handoff editors retain local text. Superseded reads are canceled and an expired session returns to sign-in.
 
 All 21 frontend tests passed, including nine QA-04 cases covering page retention and ordering, authoritative unread counts, inbox access changes, invalid cursors, in-flight requests, board switching, manual refresh, and reconnect with unsaved edits. TypeScript and the Vite build passed. [Reconnect verification steps](java-kanban-release-runbook.md#verify-live-refresh-and-reconnect)
+
+At `06:52 UTC` on `2026-12-21`, the [live frontend](https://scheduler-vv2f.vercel.app/) served `index-CXfgt9RU.js` from commit `92747f07a3917bce6c1962e82a0fea86c166c6c1`, matching the local SHA-256 `0848864b2eb5870df5924deaa0c1f92828002ab570287416eeaa94eef333fd04`. The hosted test used two requester sessions, synthetic card `f5385461-30c7-4a1c-aae3-38498e9afddf`, and the existing private QA-03 handoff draft. The synthetic card and eight labeled comments provided the second notification page.
+
+The displayed notification count went from 26 loaded rows to 27 after a real board event. The test client then disconnected, showed **Updates paused**, and transitioned through **Reconnecting** to **Live** on a second production event stream. It loaded the missed card update and displayed 28 unique notification rows in order. The open card and private handoff drafts both retained their unsaved text. The manual refresh check agreed with the server's four unread notifications. A test that marks an older row read ran in isolation. Both hosted sessions signed out successfully.
+
+### WF-01 · Verify the full handoff with two required gates
+
+The HTTPS Compose rehearsal passed at `08:17:57 UTC` on `2026-12-21` using image `47d4409e6dc4` and the existing `QA00 baseline route`. The production repeat passed at `08:19:27 UTC` on the Vercel frontend for commit `92747f07a3917bce6c1962e82a0fea86c166c6c1`. The check used Dev for route inspection, Asha for Engineering and decisions, Ravi for fulfillment, and Meera for read-only scope. The test exercised the published UI for requesting changes, stale and current approvals, the waiver, and card moves. Fixture setup and persisted-state checks used the site's application API. [Live Scheduler](https://scheduler-vv2f.vercel.app/)
+
+The disposable Engineering card was `WF-01 synthetic release 2026-12-21 08:18:21 UTC` (`18d63dcf-309a-40cc-92c4-f64f524b3ac0`). Both reviews used the existing `QA audit 20 Dec` route. The first handoff was `dbf01236-3ef5-4d85-8274-9935ee126abc` and the second was `4cf178ba-5731-45be-9a28-bbafcf54ecd6`.
+
+| Check | Expected | Observed on the live site |
+| --- | --- | --- |
+| Published brief and board scope | Ravi can read the agreed brief and selected copy. Engineering-only records stay scoped. | The shared PNG matched the source bytes. Ravi received `404` for the private card, comment list, and original file. Meera could read Engineering and see the blocker count. Shared evidence and gate details stayed private. Dev could inspect the route. |
+| Initial move and negotiated deadline | Two open requirements block the card. A proposed date becomes committed on acceptance. | The move returned `409 CARD_BLOCKED` and left column, position, and version unchanged. The January 4 date remained committed through the January 6 decline. The old proposal returned `409 STALE_PROPOSAL`. The January 7 date became committed on acceptance in `Asia/Kolkata`. |
+| Requested changes and v2 | The updated evidence becomes current. Stale v1 cannot be approved. | Asha's v1 changes request returned `204` and Ravi saw its reason in history. Both revisions remained visible. The PNG v1 and PDF v2 downloads matched byte for byte. An open v1 review returned `409 STALE_DELIVERY`. Approving v2 returned `200` and recorded one acceptance event (`18793858-91f4-4062-8fde-c610412c2c85`). |
+| Second gate and cancellation | The first approval clears one requirement. Cancellation alone leaves the remaining requirement blocking. | Each move returned `409 CARD_BLOCKED` with one blocker. The card stayed in To do after v2 approval and after the second handoff was cancelled. |
+| Waiver and manual move | The waiver records its actor and reason. The card moves only when the user selects Move card. | Asha's waiver returned `204` and left the card in To do with zero blockers. The explicit move returned `204`. A fresh sign-in confirmed **In progress**, the exact v2 acceptance, one waiver (`9e643715-29b7-4176-80b7-3a16aac8e540`), and one move (`7996f0b5-8f16-4c3c-9f03-fca2fd0e5593`). |
+
+Both runs signed out all six sessions. [Verification steps](java-kanban-release-runbook.md#verify-evidence-revisions-and-two-required-handoffs)
+
+### UX-01 · Stitch prototype click-through
+
+The original Paper & Iris canvas put the blocked Release v2.4 card in **In progress** on both artboards. The baseline ZIP preserves the original desktop and mobile screens and design system. The updated ZIP contains the interactive HTML for both screens and `paper_iris_design_system.md`. [Existing Stitch project](https://stitch.google.com/projects/12370188924504600666?pli=1) · [Baseline export](<C:/Users/niket/Downloads/stitch_paper_iris_scheduler.zip>) · [Updated export](<C:/Users/niket/Downloads/stitch_paper_iris_scheduler (1).zip>)
+
+The prototype uses the fictional **Release v2.4** card, the agreed December 18 date, and `qa-smoke-v2.pdf`. Select either artboard in Stitch and choose **Interact**. **Requester**, **QA coordinator**, and **Viewer** open separate synthetic scenarios. Reload before each participant to clear any notes edited during the previous session.
+
+| Starting point | Link map |
+| --- | --- |
+| Requester | **To do → Blocked · 1 approval → Review v2 → Approve v2 → Confirm approval → Ready to move in To do → Move card → In progress**. Cancel returns to review. |
+| v1 branch and QA coordinator | **v1 evidence → Request changes → Send to QA coordinator → Submit `qa-smoke-v2.pdf` → Upload unavailable → Retry upload → Current v2 review**. |
+| Two-gate alternate | **Blocked · 2 approvals → Approve v2 → Confirm approval → Blocked · 1 approval (Security) in To do**. |
+| Date proposal | **Review → Agreed Dec 18 and proposed Dec 22 → Accept proposed date → Agreed Dec 22**. |
+| Mobile requester | **To do → Blocked → Full-screen v2 review → Back to grouped list**, or **Approve v2 → Confirm approval → Move card**. |
+| Viewer | **1 pending gate → View evidence → Read-only review → Back**. |
+
+| Starting state and action | Expected Play result | Verification |
+| --- | --- | --- |
+| Engineering board, **Blocked** on Release v2.4 | Review opens on the exact current v2. The reviewer, committed date, and filename are visible. | Passed in Stitch Interact. The card started in **To do**. Review showed Devon Brooks, December 18, 2026, and `qa-smoke-v2.pdf`. |
+| Review v2, **Approve v2**, then **Cancel** | The confirmation names v2. Cancel returns to the review with the card and decision state intact. | Passed on desktop and mobile. The confirmation named `qa-smoke-v2.pdf` and Cancel returned to the current revision with **Approve v2** still available. |
+| Review v2, confirm approval | The card shows **Ready to move** in **To do**. | Passed on desktop and mobile. The v2 accepted card remained in **To do** with counts of 2 / 2 and the separate **Move card** control. |
+| **Ready to move**, then **Move card** | The card appears under **In progress** only after the explicit move. | Passed on both artboards. Counts changed to 1 / 3 and the move control disappeared. A follow-up corrected the stale badge. Both moved cards now show **v2 Accepted**. |
+| v1 review, **Request changes**, then QA submits v2 | The request reaches the QA evidence screen. The reviewer can return to current v2 and still see v1 in history. | Passed on desktop and mobile. The entered reason appeared on Devon's QA screen. The successful retry returned to v2 with collapsed v1 history and an available approval action. |
+| Approve v2 while a second requirement remains | The remaining requirement is visible and the card stays in **To do** with its move blocked. | Passed on both artboards. **Blocked · 2 approvals** became **Blocked · 1 approval (Security)**. The card remained in **To do** without a move control. |
+| Mobile review, **Back** | The grouped board returns to the original card action with its prior state intact. | Passed in Stitch. After opening the blocked card, Enter activated **Back** and returned to the grouped list. A second Enter, with no pointer or Tab input between presses, reopened the same Release v2.4 review for `qa-smoke-v2.pdf`. |
+| QA upload unavailable | The local evidence draft remains visible with a retry path. | Passed on desktop and mobile. Customized notes survived the unavailable state. The retry submitted `qa-smoke-v2.pdf` and reopened current v2. |
+| Pending deadline, then accept | The committed date stays visible while the proposed date is pending. The date changes after acceptance. | Passed on desktop and mobile. December 18 remained agreed while December 22 was proposed. Accepting the proposal updated the agreed date to December 22. |
+| Viewer entry point | The board shows a neutral blocker count. **View evidence** opens a read-only review. | Passed after adding the missing entry point to both artboards. The board showed **1 pending gate**. The review showed the actor, dates, v2 file, and collapsed history. Write actions were absent. |
+
+The user’s desktop recording shows the proposed date becoming agreed by 0:12, the QA draft surviving an unavailable upload at 0:26, and the retry returning to current v2 by 0:31. The card still shows **Blocked · 1 approval** after the upload.
+
+The mobile recording shows the draft surviving the upload error at 0:17 and `qa-smoke-v2.pdf` back in review by 0:20. At 0:21.5, the approved release is still in **To do** with **Move card** available. After that separate click, the card appears in **In progress** by 0:23.3 with **v2 Accepted** and counts of 1 / 3. The keyboard return was verified separately in Stitch.
+
+Both exported artboards preserve oat `#F8F6F1`, white `#FFFFFF`, ink `#171B2E`, and iris `#4936B8`. The outline changed from `#C8C6C2` to `#828398`. The exported design system and HTML include UX-02A's waiting amber `#784409` on `#FFF0D6`, changes berry `#902746` on `#FBEAF0`, and approval pine `#17573D` on `#E5F5ED`. The prototype retains IBM Plex Serif headings, JetBrains Mono filenames and revision labels, and Inter Tight body and controls. Inter Tight is the intentional variation from UX-02A's suggested Inter.
+
+#### Annotated captures
+
+**Desktop after approval.** Release v2.4 is still in **To do** and the separate **Move card** button is available. The two visible columns still show counts of 2 / 2. [Desktop capture](docs/ux-01-desktop-ready-to-move.png)
+
+**Mobile before confirmation.** The screen names Devon Brooks and `qa-smoke-v2.pdf`. December 18 is agreed, December 22 is proposed, and the confirmation describes the separate move. [Mobile capture](docs/ux-01-mobile-v2-confirmation.png)
+
+#### First-time viewer sessions
+
+Observations from three first-time viewers are pending. Start each participant at the Requester entry point without explaining the interface. Ask why the card is blocked and who acts next, which date is committed, which file Approve v2 applies to, and what action moves the card after approval. On mobile, ask what to do after the upload error. Record elapsed seconds, answers, wrong clicks, and whether each participant can identify the blocker, next actor, and v2 file within ten seconds.
+
+### UX-02A · Apply Paper & Iris tokens
+
+The frontend theme sets oat `#F8F6F1` for the canvas, white `#FFFFFF` for surfaces, ink `#171B2E` for text, iris `#4936B8` for actions and focus, and `#828398` for control outlines. `#DFDFE9` is used for decorative borders and dividers. Inter serves card and control text, IBM Plex Serif serves major headings, and JetBrains Mono serves filenames and revision labels. The frontend serves the packaged fonts and their [license notices](frontend/public/assets/font-licenses.txt).
+
+| State | Treatment | Text contrast |
+| --- | --- | --- |
+| Waiting or blocked | Amber `#784409` on `#FFF0D6` with a status label and clock mark | 7.11:1 |
+| Changes requested or error | Berry `#902746` on `#FBEAF0` with a status label or alert text | 7.07:1 |
+| Approved or saved | Pine `#17573D` on `#E5F5ED` with a status label or confirmation text | 7.55:1 |
+
+The handoff detail shows the agreed and proposed deadlines together, with the timezone on each date. Evidence labels distinguish current from accepted revisions, and long attachment filenames can wrap. Empty history and evidence states use the same presentation. Status badges include text and a decorative mark. The shared styles introduce no animation.
+
+TypeScript, the production Vite build, and all 21 existing frontend tests passed. The selected navigation text measured 9.66:1 on its tint. The control outline measured 3.72:1 against white and 3.44:1 against oat. These checks compare the selected color pairs against the WCAG text and control thresholds. [Text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [Control contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+
+The isolated `scheduler-ux02a` Compose stack reported readiness `UP`. Maven Central interrupted dependency downloads during the initial Docker build. The local Maven package then succeeded, and a temporary Compose override ran the newly packaged JAR with the same Java 21 runtime, PostgreSQL, RustFS, and Mailpit. The synthetic API smoke verified the blocking gate, agreed and proposed dates in different timezones, a long revision filename, approval, and empty evidence.
+
+The browser loaded all three self-hosted fonts. At desktop width the dates appeared side by side. At 320 and 390 pixels the dates stacked, a 154-character filename stayed inside its row, and the handoff view had no horizontal page overflow. Keyboard Tab reached **Decline deadline** with the iris focus outline, the enabled hover state used dark iris, and the selected workspace had an iris marker. The browser also showed the waiting, changes, accepted, and empty states against the synthetic Compose data.
+
+### UX-02B · Open handoff review from the board
+
+The workspace rail provides **Boards**, **Handoffs**, and **Settings** with workspace-scoped URLs. Boards opens the last authorized board or shows the picker. Opening a review keeps the board mounted with its filters and scroll position. The Spring Boot board snapshot returns the blocker counts in one query and includes review links only for authorized participants. The modal shows the next actor, agreed and pending dates, current file, and history. A pinned action area offers evidence decisions to the requester and upload controls to QA. Approval checks the current revision ID again before writing.
+
+The isolated `scheduler-ux02b` Compose project ran the current production bundle at [the local verification site](http://127.0.0.1:18080/). A temporary override used the locally packaged Java 21 application with PostgreSQL, RustFS, and Mailpit. Readiness returned `UP` before the walkthrough and after storage recovery.
+
+| Check | Observed result |
+| --- | --- |
+| Board and inbox entry | One click from the card opened **Release v2.4 evidence review**, including the next actor, separate agreed and pending dates, and `qa-smoke-v2.png`. The inbox opened the same handoff. Close restored focus to the board’s review button and preserved the filter. The actions stayed pinned while the sheet body could scroll. |
+| Exact v2 and manual move | Cancel returned to review. Confirming v2 showed **Revision 2 approved** and left the card in **To do** with **Ready to move**. The non-drag **Move card** action moved it to **In progress**. A fresh read confirmed the accepted revision ID, one approval event, and the final column. |
+| Independent requirement | Approving the primary handoff left the alternate card in **To do** with one pending handoff. Its move returned the required-handoff error. The direct review button offered the remaining Security handoff. |
+| Viewer privacy | Meera saw the neutral blocker count without a review button. Opening the same review URL showed an unavailable message, and the handoff API returned `404`. |
+| QA recovery and change request | QA saw upload controls. A stopped RustFS container caused the browser to show the storage-unavailable alert while preserving the evidence summary. After restart, retry staged `qa-storage-retry.png` and QA submitted the draft. Asha requested changes on that file and saw the reason in history and a saved announcement. |
+| Refresh and stale decisions | Frontend regression checks retained the visible file and dates through a failed refresh, rejected a superseded revision with the same filename, and checked a lost approval receipt without repeating the write. |
+
+TypeScript, the production Vite build, all 23 frontend tests, and the targeted backend Testcontainers test passed. [Repeat the Compose walkthrough](java-kanban-release-runbook.md#verify-the-board-to-handoff-review)
+
+### UX-02C · Group the inbox and support mobile review
+
+**Needs you**, **Waiting**, and **Closed** are filtered by participant and group before pagination. Open rows show the next actor along with the agreed and pending dates, when available. Each group keeps its own loaded pages through live refresh. A review stays open if its handoff changes groups. When the original row disappears, closing review returns focus to the group control.
+
+**Settings → Routes** shows whether a receiving coordinator can act on an enabled route. An unavailable coordinator produces **No active coordinator**. The admin can select an eligible writer to restore the route. A viewer sees a persistent **Read-only** label and the board’s authorized content.
+
+The isolated `scheduler-ux02c` Compose project ran at `http://127.0.0.1:18081/` and returned `UP` from readiness before and after the walkthrough. A temporary Compose override ran the locally packaged frontend and backend in the Java 21 runtime with PostgreSQL, RustFS, and Mailpit. TypeScript, the production Vite build, all 23 frontend tests, and the targeted backend Testcontainers integration test passed.
+
+| Check | Observed result |
+| --- | --- |
+| Grouping and refresh | **Needs you** showed the pending review, its next actor, and both dates with timezones. **Waiting** loaded 25 of 27 rows, then both older entries. Refresh kept the selected group, the open older handoff, and the loaded pages. |
+| Approval and empty state | Approving `mobile-current.png` kept the review open and moved the handoff to **Closed**. **View Waiting** on the empty **Needs you** state reopened the loaded Waiting results. A fresh API session confirmed the exact accepted revision. |
+| Admin and viewer | A ready route and **No active coordinator** appeared together in Settings. Saving an eligible coordinator changed the unavailable route to **Ready**, including after reload. The viewer’s board showed **Read-only** without edit controls, the Settings link, or access to the private review. |
+| Responsive layout | At 1440 px, the board used side-by-side columns. At 768 px, it grouped cards under the configured column labels and opened the review over the board. At 390 and 320 px, **Back** and the pinned actions fit in a full-page review without horizontal overflow. At 320 × 330, the request-changes textarea stayed visible on focus and the required-field validation ran. |
+| Keyboard and accessibility | Tab reached **Back** with a visible outline. Closing returned focus to the original board action or inbox row, or to the group control after its row moved. Board filters survived the round trip. The browser accessibility tree exposed the group selection, dialog name, headings, and action names. |
+| Zoom and touch | At actual 200% Chrome zoom, the inbox row opened a named review with the evidence actions available. Chrome’s iPhone 16 preset opened the full-page review, approved the exact revision, and returned with **Back** using emulated taps. [Chrome Device Mode](https://developer.chrome.com/docs/devtools/device-mode) |
+
+The phone keyboard was simulated by reducing viewport height. Physical-device and spoken screen-reader checks remain open. [Repeat the Compose walkthrough](java-kanban-release-runbook.md#verify-the-grouped-inbox-route-settings-and-mobile-review)

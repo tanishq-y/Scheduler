@@ -3,8 +3,10 @@ package com.scheduler.kanban.board;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import com.scheduler.kanban.handoff.CardGates;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -23,7 +25,7 @@ final class BoardModel {
     record Card(UUID id, UUID columnId, String title, String description, UUID assigneeId,
             Priority priority, LocalDate dueDate, Integer position, long version, boolean archived, List<UUID> labelIds) {}
     record Snapshot(Board board, boolean canWrite, boolean canManage, List<Column> columns,
-            List<Card> cards, List<Label> labels, List<Assignee> assignees) {}
+            List<Card> cards, List<Label> labels, List<Assignee> assignees, Map<UUID, CardGates.Summary> gateSummaries) {}
 
     record Filters(String q, UUID assignee, Category status, UUID label, LocalDate dueBefore) {}
     record Name(@NotBlank @Size(max = 120) String title, @NotNull @PositiveOrZero Long expectedVersion) {}

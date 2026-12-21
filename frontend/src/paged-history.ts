@@ -33,7 +33,7 @@ function merge<T extends { id: string }>(first: T[], older: T[]) {
 }
 
 async function readOlder<T>(path: string, cursor: Cursor, signal: AbortSignal) {
-  const page = await get<HistoryPage<T>>(path + '?' + new URLSearchParams(cursor), signal);
+  const page = await get<HistoryPage<T>>(path + (path.includes('?') ? '&' : '?') + new URLSearchParams(cursor), signal);
   if (page.next && compare(page.next, cursor) >= 0) {
     throw new ApiError(410, 'INVALID_CURSOR', 'The history cursor did not advance.');
   }
