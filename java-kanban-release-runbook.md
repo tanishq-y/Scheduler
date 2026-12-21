@@ -97,6 +97,16 @@ Use a linked synthetic card in To do to verify the approval and move sequence. A
 4. Check the desktop board, the grouped board and overlay at 768 px, and the full-page review at 390 and 320 px. Open review by keyboard from both the card and the inbox. Check visible focus, then return to the original trigger or its group if the row moved. Confirm the board filter and loaded inbox pages survive. Reduce the viewport height with the change-request form open and tab through the field and pinned actions, including the required-field error.
 5. Repeat a review at 200% browser zoom and with touch emulation. Check the accessible names and reading order for the group controls, next actor, dates, dialog, and decisions. Record the browser, widths, and whether touch, the phone keyboard, and screen-reader output were tested on a real device. [UX-02C verification](java-kanban-progress.md#ux-02c--group-the-inbox-and-support-mobile-review)
 
+### Stage and promote the redesign
+
+1. Record the candidate commit, image ID, frontend bundle, and schema version. Run the checks in `.github/workflows/ci.yml` against that source and build the root Dockerfile. Run the image in an isolated HTTPS Compose project with fresh synthetic credentials and Mailpit. Use the staging CA to verify the HTTPS endpoint and wait for `UP` after replacing the app container.
+2. Verify invite, reset, and sign-out through the test mailbox. Run the evidence and two-gate walkthrough, the grouped inbox and mobile walkthrough, and the save, draft, and reconnect checks. Verify the PNG and PDF downloads from a separate authorized session. Record the actual candidate and environment for each result.
+3. Before promotion, record the live frontend and backend deployment IDs and confirm both are available as compatible rollback targets. The redesign keeps the seven database migrations and the existing evidence bucket configuration. If a release changes either, rehearse the paired restore in an isolated project first.
+4. After promotion, verify the public HTTPS origin, backend readiness, the new bundle, and API forwarding. With a synthetic reviewer and fulfiller, run an ordinary upload, download, exact-revision approval, and manual card move. Stop promotion or roll back if the storage, workflow, permissions, or draft checks fail.
+5. To restore the previous release, use the eligible Vercel production rollback and Railway deployment rollback recorded for the compatible pair. Verify the Railway variables still reference the private evidence bucket. Recheck readiness, sign-in, authorized file retrieval, and the approval and move sequence. [Vercel rollback](https://vercel.com/docs/instant-rollback) · [Railway deployment actions](https://docs.railway.com/deployments/deployment-actions)
+
+[Candidate status and release decision](java-kanban-progress.md#rel-01--stage-and-verify-the-redesign)
+
 ### Verify board saves and refreshes
 
 Run `npm --prefix frontend test` to exercise a failed refresh after a committed write, a server rejection, and a lost response in isolation. For the hosted smoke check, use a synthetic card. Post one comment, move the card from To do to In progress, and refresh the board. A fresh sign-in should show the same destination, one copy of the comment, and one move in the card history. Keep fault injection in the local tests.

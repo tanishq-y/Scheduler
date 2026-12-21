@@ -77,7 +77,7 @@ The fictional **Release Pilot** workspace demonstrates two private boards, deadl
 | Restart and recovery | The QA browser reconnected after the app restarted. Replaying a queued event produced one inbox receipt. PostgreSQL and evidence were also restored together in the staging recovery drill. |
 | Local pilot | With 200 cards and 20 live sessions, the final pilot measured **119 ms p95** for warm board reads and **1.974 s** for the slowest live update when timed in separate phases. An earlier update immediately after a board-read burst took **2.41 s**. |
 
-[Release test matrix](java-kanban-release-runbook.md#release-test-matrix) · [Detailed verification and pilot measurements](java-kanban-progress.md)
+[Release test matrix](java-kanban-release-runbook.md#release-test-matrix) · [Redesign staging and release status](java-kanban-progress.md#rel-01--stage-and-verify-the-redesign) · [Pilot measurements](java-kanban-progress.md#week-7--release-staging-and-recovery)
 
 ## Run locally
 
