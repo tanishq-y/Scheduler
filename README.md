@@ -64,7 +64,7 @@ PostgreSQL is the source of truth for permissions, workflow state, audit history
 
 ## See the demo
 
-The fictional **Release Pilot** workspace demonstrates two private boards, deadline negotiation, a stale approval that fails, and a release card that moves after its requirements clear. [Eight-screen walkthrough](docs/demo/README.md)
+The fictional **Release Pilot** workspace demonstrates two private boards, deadline negotiation, a stale approval that fails, and a release card that moves after its requirements clear. [Live Scheduler](https://scheduler-vv2f.vercel.app/) · [Eight-screen walkthrough](docs/demo/README.md)
 
 ![A QA handoff showing an agreed Friday deadline and a pending Monday proposal](docs/demo/04-deadline.jpg)
 
@@ -77,7 +77,7 @@ The fictional **Release Pilot** workspace demonstrates two private boards, deadl
 | Restart and recovery | The QA browser reconnected after the app restarted. Replaying a queued event produced one inbox receipt. PostgreSQL and evidence were also restored together in the staging recovery drill. |
 | Local pilot | With 200 cards and 20 live sessions, the final pilot measured **119 ms p95** for warm board reads and **1.974 s** for the slowest live update when timed in separate phases. An earlier update immediately after a board-read burst took **2.41 s**. |
 
-[Release test matrix](java-kanban-release-runbook.md#release-test-matrix) · [Redesign staging and release status](java-kanban-progress.md#rel-01--stage-and-verify-the-redesign) · [Pilot measurements](java-kanban-progress.md#week-7--release-staging-and-recovery)
+The hosted redesign passed the evidence, exact v2 approval, and explicit card move smoke on 22 December 2026. The viewer sessions remain deferred. [Hosted evidence](java-kanban-progress.md#hosted-redesign-verification) · [Release test matrix](java-kanban-release-runbook.md#release-test-matrix) · [Post-release pilot baseline](java-kanban-progress.md#post-release-pilot-baseline)
 
 ## Run locally
 

@@ -107,6 +107,10 @@ Use a linked synthetic card in To do to verify the approval and move sequence. A
 
 [Candidate status and release decision](java-kanban-progress.md#rel-01--stage-and-verify-the-redesign)
 
+### Post-release checks
+
+Record the deployment under test, the observation window, and whether the sample came from a synthetic smoke or pilot use. Read the accepted revision and card activity from a fresh session. Measure approval turnaround from current evidence submission to acceptance, blocked-card age from the first required gate to its clearance, and upload failures against all upload attempts. Measure time to identify the next action with first-time viewers. [First hosted sample](java-kanban-progress.md#post-release-pilot-baseline)
+
 ### Verify board saves and refreshes
 
 Run `npm --prefix frontend test` to exercise a failed refresh after a committed write, a server rejection, and a lost response in isolation. For the hosted smoke check, use a synthetic card. Post one comment, move the card from To do to In progress, and refresh the board. A fresh sign-in should show the same destination, one copy of the comment, and one move in the card history. Keep fault injection in the local tests.

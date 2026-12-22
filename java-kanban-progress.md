@@ -1,6 +1,6 @@
 # Java Kanban implementation progress
 
-Updated 21 December 2026. The [technical blueprint](java-kanban-blueprint.md) defines release behavior, the [implementation workplan](java-kanban-workplan.md) defines the phase exit gates, and the [tradeoffs and decisions](java-kanban-tradeoffs-and-decisions.md) document records design defaults. Use this file to record completed work, verification, and the next open items after each slice.
+Updated 22 December 2026. The [technical blueprint](java-kanban-blueprint.md) defines release behavior, the [implementation workplan](java-kanban-workplan.md) defines the phase exit gates, and the [tradeoffs and decisions](java-kanban-tradeoffs-and-decisions.md) document records design defaults. Use this file to record completed work, verification, and the next open items after each slice.
 
 ## Week 1 · Project and runtime
 
@@ -215,7 +215,7 @@ The December 20 QA review puts hosted evidence storage first. The implementation
 | UX-02A | Verified locally | Paper & Iris theme and shared components passed the Compose smoke, browser checks, and 21 frontend tests. See [tokens and checks](#ux-02a--apply-paper--iris-tokens). |
 | UX-02B | Verified with Docker Compose | The board and inbox open the same review sheet. Browser checks confirmed exact v2 approval, focus return, a separate move, a remaining gate, viewer privacy, and QA upload recovery. See [workflow verification](#ux-02b--open-handoff-review-from-the-board). |
 | UX-02C | Verified with Docker Compose | Verified the grouped inbox, route readiness and repair, read-only viewer board, responsive review, keyboard focus, Chrome zoom, and touch emulation. See [verification details](#ux-02c--group-the-inbox-and-support-mobile-review). |
-| REL-01 | Promotion approved · hosted smoke pending | The redesign passed HTTPS staging and the full local test suite. The project owner deferred the three first-time viewer sessions and approved production promotion. The hosted redesign smoke remains open. See [candidate evidence and release decision](#rel-01--stage-and-verify-the-redesign). |
+| REL-01 | Released and verified on the live site | The hosted redesign passed upload, authorized download, exact v2 approval, the independent gate, and the explicit move. Three first-time viewer sessions remain deferred. See [production evidence](#hosted-redesign-verification) and the [post-release baseline](#post-release-pilot-baseline). |
 
 The [hosted frontend](https://scheduler-vv2f.vercel.app/) served `index-Da6Oqu-1.js`, which matched the SHA-256 of the local baseline build. All four hosted accounts signed in, saw their expected board scope, and signed out. Vercel deployment identity remains unverified separately from the bundle match. These checks used normal application API requests with separate test sessions.
 
@@ -317,7 +317,7 @@ Both exported artboards preserve oat `#F8F6F1`, white `#FFFFFF`, ink `#171B2E`, 
 
 #### First-time viewer sessions
 
-The project owner deferred the three first-time viewer sessions until after production promotion. The follow-up owner is the project owner. Start each participant at the Requester entry point without explaining the interface. Ask why the card is blocked and who acts next, which date is committed, which file Approve v2 applies to, and what action moves the card after approval. On mobile, ask what to do after the upload error. Record elapsed seconds, answers, wrong clicks, and whether each participant can identify the blocker, next actor, and v2 file within ten seconds. A Chrome dry run verified both artboards and the mobile retry. First-time viewer results remain unmeasured, including how viewers interpret Devon being labelled the next actor while the requester has the approval control.
+The project owner deferred the three first-time viewer sessions until after production promotion. Start each participant at the Requester entry point without explaining the interface. Ask why the card is blocked and who acts next, which date is committed, which file Approve v2 applies to, and what action moves the card after approval. On mobile, ask what to do after the upload error. Record elapsed seconds, answers, wrong clicks, and whether each participant can identify the blocker, next actor, and v2 file within ten seconds. A Chrome dry run verified both artboards and the mobile retry. First-time viewer results remain unmeasured, including how viewers interpret Devon being labelled the next actor while the requester has the approval control.
 
 ### UX-02A · Apply Paper & Iris tokens
 
@@ -391,6 +391,22 @@ The final staging workflow finished at `18:21:34 UTC`. The synthetic card `c0179
 
 **Hosted baseline.** Vercel’s `scheduler-vv2f` project listed deployment `91a22q2TnZBcUaiSX2Gpth69xVit`. The public page served `index-CXfgt9RU.js`, the previously verified bundle for `92747f0`, and its signed-out API returned `401 SIGN_IN_REQUIRED`. Railway listed deployment `bad1b444-ae65-49fa-8db4-69cc2e5dff61` as active for **Preserve loaded history and drafts through live reconnects**. Its public readiness endpoint returned `200 UP`. These are the compatible pre-redesign rollback targets, subject to provider retention. [Vercel project](https://vercel.com/personal-3d59/scheduler-vv2f) · [Railway deployment](https://railway.com/project/08a4ced3-2caf-44f2-a29d-9884a9bae74a/service/39765d35-b6e1-4341-8a7d-5b3ee404cae3?environmentId=b4e424d4-c6c3-4363-b685-857cfa6ccf1e&id=bad1b444-ae65-49fa-8db4-69cc2e5dff61)
 
-**Release decision.** Staging passed. The project owner approved production promotion and deferred the three first-time viewer sessions. The existing annotated prototype and verified walkthrough document the flow while those usability observations remain open. After promotion, repeat the synthetic upload, download, exact-v2 approval, and manual move on the hosted candidate. [Promotion and rollback steps](java-kanban-release-runbook.md#stage-and-promote-the-redesign) · [Viewer session script](#first-time-viewer-sessions)
+**Release decision.** Staging and the hosted smoke passed. Keep the production deployment. The project owner approved deferring the three first-time viewer sessions. The annotated prototype and verified walkthrough document the flow while those usability observations remain open. [Promotion and rollback steps](java-kanban-release-runbook.md#stage-and-promote-the-redesign) · [Viewer session script](#first-time-viewer-sessions)
 
-The [synthetic walkthrough](docs/demo/README.md) uses the current navigation and keeps the earlier staging screenshots labelled. The [Week 7 pilot](#week-7--release-staging-and-recovery) records the measured warm-board and live-update baseline. Collect time to identify the next action during the viewer sessions. Approval turnaround, blocked-card age, and failed-upload rate need a defined sample and observation window before being reported for the redesign.
+#### Hosted redesign verification
+
+Production commit `1902e24f5038327a729835f7835b66dab357276c` passed GitHub CI. The canonical Vercel site and Railway both served the staged `index-4C5KguuY.js` bytes. Railway readiness returned `200 UP`, and a signed-out request forwarded from Vercel returned `401 SIGN_IN_REQUIRED`. [Live Scheduler](https://scheduler-vv2f.vercel.app/) · [GitHub CI](https://github.com/tanishq-y/Scheduler/actions/runs/50959215228/job/157317268555) · [Vercel deployment](https://vercel.com/personal-3d59/scheduler-vv2f/5HekdmsUPzpb6wP4hjyFka45dsNP) · [Railway deployment](https://railway.com/project/08a4ced3-2caf-44f2-a29d-9884a9bae74a/service/39765d35-b6e1-4341-8a7d-5b3ee404cae3?id=a86f947b-8894-4fbc-b560-4073ba2a21c5&environmentId=b4e424d4-c6c3-4363-b685-857cfa6ccf1e)
+
+| Check | Observed on 22 December 2026 |
+| --- | --- |
+| Upload, changes, and download | Ravi submitted an 80-byte PNG as v1. Asha requested changes. Ravi submitted a 1,424-byte PDF as v2. Both files matched the originals in a fresh reviewer session. The read-only viewer could see the board’s blocker count and received `404` for the private evidence. |
+| Exact v2 approval | A stale v1 request returned `409 STALE_DELIVERY`. V2 `bd185177-1249-4b28-8dce-eb60d95cc5c5` was accepted once, with event `fb928f1e-fdb8-4625-96e5-d42ac296a09c`. The handoff moved from **Needs you** to **Closed**. |
+| Separate manual move | The card stayed in **To do** when v2 was approved and when the second gate was cancelled. After waiver `ffc0bdf6-09f7-4c09-8994-f4319280085f`, the card still stayed in **To do** with zero blockers. A separate move request returned `204`. A fresh session confirmed **In progress**, version `1`, and exactly one move event `e81615df-0bcd-42a9-b812-c2d5e5d1f58c`. |
+
+The hosted smoke used ordinary application requests through the public Vercel origin, the existing test route, and one synthetic card `4ce33029-3798-4a89-9245-c81862d142b3`. The move committed at `03:03:59 UTC`. The initial script’s timing assertion looked for the outbox event name in shared history. A read-back used the correct history event and verified the same fixture without repeating any writes. All test sessions signed out.
+
+#### Post-release pilot baseline
+
+The first synthetic production sample measured **4.913 s** from v2 submission to approval, **46.355 s** from handoff publish to clearing the last required gate, and **0 failures in 2 evidence uploads**. These timings reflect a scripted smoke with one card. The [Week 7 pilot](#week-7--release-staging-and-recovery) remains the local board and live-update baseline.
+
+For the next pilot sample, record the environment and observation window, count approved and unresolved handoffs separately, and divide failed uploads by all upload attempts. Record time to identify the next action only after the first-time viewer sessions resume. The [synthetic walkthrough](docs/demo/README.md) and [post-release checks](java-kanban-release-runbook.md#post-release-checks) cover how to reproduce the functional measurements.
