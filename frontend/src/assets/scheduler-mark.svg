@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" fill="none">
+<title>Scheduler Relay mark</title>
+<rect width="72" height="72" rx="18" fill="#15172E"/>
+<path d="M13 43C19 43 23 39 28 30L34 19C38 11 48 11 53 19L59 29" stroke="#9F93FF" stroke-width="9" stroke-linecap="round"/>
+<path d="M13 43H23C31 43 35 39 40 30L46 19" stroke="#CDEBFF" stroke-width="9" stroke-linecap="round"/>
+<path d="M33 50L41 58L59 39" stroke="#B7F4D8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -5,7 +5,7 @@ import { BoardHistory, HistoryAuthor } from './board-history';
 import { ActionForm, field } from './forms';
 import { deadlineText, sideLabel, statusLabels, type Event, type InboxItem, type Shared } from './handoff-data';
 import { DeadlineFields, HandoffDates, readDeadline } from './handoff-deadline';
-import { canSubmitEvidence, EvidenceReviewActions, HandoffEvidence, SubmitEvidence, type Evidence } from './handoff-evidence';
+import { canSubmitEvidence, EvidenceReviewActions, EvidenceHistory, HandoffEvidence, SubmitEvidence, type Evidence } from './handoff-evidence';
 import { StatusBadge } from './status-badge';
 import { useData } from './use-data';
 import { usePagedHistory } from './paged-history';
@@ -126,6 +126,7 @@ export function HandoffReview({ id, workspaceId, version, refresh, close }: {
   return <dialog ref={sheet} className="review-sheet" aria-labelledby="review-sheet-title"
     onCancel={(event) => { event.preventDefault(); close(); }}>
     <header className="review-sheet-header">
+      <p className="eyebrow">Handoff review</p>
       <h2 id="review-sheet-title" ref={title} tabIndex={-1}>{handoff?.title ?? 'Handoff review'}</h2>
       <div className="handoff-actions">
         <button type="button" className="text-button" onClick={close}>{mobile ? 'Back' : 'Close handoff'}</button>
@@ -154,12 +155,31 @@ function HandoffContent({ handoff, path, version, refresh, failure }: {
   return <>
     <div className="review-sheet-body">
       {failure && <p role="alert" className="error">Couldn’t refresh the handoff. {failure}</p>}
-      <p><StatusBadge tone={handoffTones[handoff.status]}>{statusLabels[handoff.status]}</StatusBadge></p>
-      {open && <dl className="handoff-facts"><div><dt>Next actor</dt><dd>{actor?.email ?? 'Either participant'}</dd>
-        <dd className="muted">{handoff.nextSide ? 'Review the pending deadline proposal.' : handoff.status === 'IN_PROGRESS'
-          ? 'Submit delivery evidence.' : handoff.status === 'IN_REVIEW' ? 'Review the current revision.' : 'Propose a deadline.'}</dd></div></dl>}
-      <HandoffDates committed={handoff.committed} pending={pending} />
-      <HandoffEvidence evidence={evidence?.data} current={current} error={evidence?.error} />
+      <section className="review-overview" aria-label="Handoff status">
+        <div><p className="eyebrow">Current status</p><StatusBadge tone={handoffTones[handoff.status]}>{statusLabels[handoff.status]}</StatusBadge>
+          <p className="review-status-copy">{handoff.status === 'IN_REVIEW' ? 'Waiting for the current evidence revision to be reviewed.' : handoff.status === 'ACCEPTED'
+            ? 'Evidence accepted. Card movement remains a separate action.' : handoff.status === 'CANCELLED' ? 'This handoff has been cancelled.' :
+            handoff.status === 'AWAITING_AGREEMENT' ? 'A deadline needs to be agreed.' : 'Delivery evidence is needed.'}</p></div>
+        {open && <dl className="handoff-facts"><div><dt>Next actor</dt><dd>{actor?.email ?? 'Either participant'}</dd>
+          <dd className="muted">{pending && handoff.nextSide ? 'Review the pending deadline proposal.' : handoff.status === 'IN_PROGRESS'
+            ? 'Submit delivery evidence.' : handoff.status === 'IN_REVIEW' ? 'Review the current revision.' : 'Propose a deadline.'}</dd></div></dl>}
+      </section>
+      <div className="review-grid">
+        <HandoffEvidence evidence={evidence?.data} current={current} error={evidence?.error} />
+        <section className="review-panel review-dates" aria-label="Deadline status"><h3>Dates</h3>
+          <HandoffDates committed={handoff.committed} pending={pending} />
+          {pending && <p className="muted">The proposed deadline does not change the agreed date until accepted.</p>}
+        </section>
+        <EvidenceHistory evidence={evidence?.data} current={current} />
+        <section className="review-panel review-requirement" aria-label="Handoff requirement"><h3>Approval path</h3>
+          <ol className="approval-path">
+            <li><strong>Requester</strong><span className="muted">{handoff.participants.find(person => person.side === 'REQUESTER')?.email ?? 'Not assigned'}</span></li>
+            <li><strong>Delivery evidence</strong><span className="muted">{current ? 'Revision ' + current.revisionNumber : 'Awaiting evidence'}</span></li>
+            <li><strong>Evidence decision</strong><span className="muted">{handoff.status === 'ACCEPTED' ? 'Accepted' : handoff.status === 'CANCELLED' ? 'Cancelled' : 'Pending acceptance'}</span></li>
+          </ol>
+          <p className="muted">Approving evidence does not move a board card automatically. Any other requirements must also be met before moving it.</p>
+        </section>
+      </div>
       {canSubmit && <SubmitEvidence handoff={handoff} version={version} refresh={refresh} detailsRef={uploads} />}
       {pending && <section className="handoff-setting" aria-label="Pending deadline proposal actions">
         <p className="muted">Proposal {pending.revision} · {pending.proposer}</p>
@@ -205,8 +225,10 @@ function HandoffContent({ handoff, path, version, refresh, failure }: {
           }}><label>Cancellation reason<textarea name="reason" maxLength={1000} required /></label></ActionForm>
         </details>}
       </>}
-      <h3 className="handoff-setting">Shared history</h3>
-      <BoardHistory<Event> path={path + '/history'} version={version} liveScope="activity" empty="No shared activity yet." render={(item) => <HistoryEvent event={item} />} />
+      <details className="review-activity">
+        <summary>Show full activity <span className="muted">Newest first</span></summary>
+        <BoardHistory<Event> path={path + '/history'} version={version} liveScope="activity" empty="No shared activity yet." render={(item) => <HistoryEvent event={item} />} />
+      </details>
     </div>
     {handoff.yourSide === 'REQUESTER' && <EvidenceReviewActions handoff={handoff} evidence={evidence?.data}
       current={current} unavailable={!!failure || !!evidence?.error} refresh={refresh} />}

@@ -66,6 +66,9 @@ async function start(t) {
     evidence: undefined,
     decisions: [],
     decisionResponseLost: false,
+    staged: [],
+    uploadCount: 0,
+    uploadOutcome: 'unknown',
     notifications: [],
     failOlderHistory: false,
     holdOlderHistory: undefined,
@@ -150,6 +153,14 @@ async function start(t) {
         return server.handoffReview ? json(server.handoffReview) : json({ message: 'Unavailable' }, 404);
       case '/handoffs/review/evidence': return json(server.evidence);
       case '/handoffs/review/attachments': return json([]);
+      case '/handoffs/review/evidence/attachments':
+        if (options.method !== 'POST') return json(server.staged);
+        server.uploadCount += 1;
+        if (server.uploadOutcome === 'unknown') throw new TypeError('Upload response lost');
+        if (server.uploadOutcome === 'rejected') return json({ message: 'Invalid upload' }, 400);
+        { const file = { id: 'staged-one', filename: 'qa-smoke-v2.pdf', byteSize: 8 };
+          server.staged.push(file); return json(file); }
+
       case '/handoffs/review/history': return json(page());
       case '/handoffs/review/evidence/approve': {
         const { deliveryId } = JSON.parse(options.body);
@@ -557,12 +568,23 @@ test('one board click opens the same review as the inbox and closing restores bo
   trigger.click();
   await reaches(() => button('Approve v2'), 'Open the current review without visiting the inbox');
   const panel = () => document.querySelector('dialog[open]');
-  assert.match(panel().textContent, /Next actorasha@example\.test.*Agreed deadline.*same-name\.pdf/s);
+  assert.match(panel().textContent, /Next actorasha@example\.test/);
+  assert.match(panel().textContent, /Agreed deadline/);
+  assert.match(panel().textContent, /same-name\.pdf/);
+  const reviewGrid = panel().querySelector('.review-grid');
+  assert.deepEqual([...reviewGrid.children].map(node => node.getAttribute('aria-label')),
+    ['Current delivery evidence', 'Deadline status', 'Evidence revisions', 'Handoff requirement']);
+  const activityDisclosure = panel().querySelector('.review-activity');
+  assert.equal(activityDisclosure.open, false, 'Full activity is collapsed by default');
+  activityDisclosure.open = true;
+  assert.equal(activityDisclosure.open, true);
   server.failHandoffRead = true;
   button('Refresh handoff').click();
   await reaches(() => panel().textContent.includes('Couldn’t refresh the handoff.'), 'Announce the failed refresh');
-  assert.match(panel().textContent, /Agreed deadline.*same-name\.pdf/s);
+  assert.match(panel().textContent, /Agreed deadline/);
+  assert.match(panel().textContent, /same-name\.pdf/);
   assert.equal(button('Approve v2').disabled, true);
+  assert.equal(activityDisclosure.open, true, 'Activity remains open on refresh');
   server.failHandoffRead = false;
   button('Refresh handoff').click();
   await reaches(() => button('Approve v2')?.disabled === false, 'Enable decisions after a fresh read');
@@ -585,6 +607,38 @@ test('one board click opens the same review as the inbox and closing restores bo
   await reaches(() => window.scrollY === 160, 'Returning to Boards restores scroll');
   assert.equal(document.querySelector('input[name=q]'), search);
   assert.equal(search.value, 'release');
+});
+
+test('unknown upload blocks retries until the attachment list is checked and retains the evidence draft', async t => {
+  const { window, document, server, button, reaches, change, incoming } = await start(t);
+  reviewFixture(server);
+  server.handoffReview.status = 'IN_PROGRESS';
+  server.handoffReview.yourSide = 'FULFILLER';
+  server.handoffInbox[0] = { ...server.handoffInbox[0], ...server.handoffReview };
+  incoming('board');
+  await reaches(() => button('Open handoff review'), 'Open the QA handoff');
+  button('Open handoff review').click();
+  await reaches(() => button('Upload or submit evidence'), 'Show the submit panel');
+  button('Upload or submit evidence').click();
+  await reaches(() => document.querySelector('dialog[open] textarea[name=description]'), 'Show staged upload form');
+  const reviewDialog = document.querySelector('dialog[open]');
+  const draft = reviewDialog.querySelector('textarea[name=description]');
+  change(draft, 'Retain this exact draft');
+  const fileInput = reviewDialog.querySelector('input[type=file]');
+  Object.defineProperty(fileInput, 'files', { configurable: true, value: [new window.File(['test'], 'qa-smoke-v2.pdf', { type: 'application/pdf' })] });
+  // JSDOM does not model a full native file chooser; submit the form event explicitly.
+  fileInput.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await reaches(() => button('Retry upload')?.disabled, 'Unknown upload must block retry');
+  assert.equal(server.uploadCount, 1);
+  assert.equal(draft.value, 'Retain this exact draft');
+  button('Check uploaded files').click();
+  await reaches(() => button('Retry upload')?.disabled === false, 'Enable explicit retry only after list check');
+  assert.equal(server.uploadCount, 1);
+  assert.equal(reviewDialog.querySelector('textarea[name=description]').value, 'Retain this exact draft');
+  server.uploadOutcome = 'saved';
+  fileInput.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await reaches(() => server.staged.length === 1, 'Retry stages one file');
+  assert.equal(server.uploadCount, 2);
 });
 
 test('approval refuses a superseded UUID and checks a lost approval receipt without repeating the write', async t => {

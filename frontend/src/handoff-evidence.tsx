@@ -16,17 +16,24 @@ export function canSubmitEvidence(handoff: Shared) {
 }
 
 export function HandoffEvidence({ evidence, current, error }: { evidence?: Evidence; current?: Delivery; error?: string }) {
-  const older = evidence?.revisions.filter((revision) => revision.id !== current?.id) ?? [];
-  return <section className="handoff-setting">
-    <h3>Delivery evidence</h3>
+  return <section className="review-panel review-evidence" aria-label="Current delivery evidence">
+    <h3>Current delivery evidence</h3>
     {error && <p className="error" role="alert">Couldn’t refresh delivery evidence. {error}</p>}
     {!evidence && !error && <p role="status">Loading delivery evidence…</p>}
     {evidence?.revisions.length === 0 && <p className="empty-state">No evidence submitted.</p>}
     {current && <EvidenceRevision revision={current} current acceptance={evidence?.acceptance} />}
-    {older.length > 0 && <details className="handoff-setting">
-      <summary>Earlier evidence revisions ({older.length})</summary>
-      {older.map((revision) => <EvidenceRevision key={revision.id} revision={revision} acceptance={evidence?.acceptance} />)}
-    </details>}
+  </section>;
+}
+
+export function EvidenceHistory({ evidence, current }: { evidence?: Evidence; current?: Delivery }) {
+  const older = evidence?.revisions.filter((revision) => revision.id !== current?.id) ?? [];
+  return <section className="review-panel review-revisions" aria-label="Evidence revisions">
+    <h3>Revision history</h3>
+    {!evidence ? <p className="muted">Revision history will appear when evidence loads.</p>
+      : older.length ? <details>
+        <summary>Earlier evidence revisions ({older.length})</summary>
+        {older.map((revision) => <EvidenceRevision key={revision.id} revision={revision} acceptance={evidence.acceptance} />)}
+      </details> : <p className="muted">No earlier evidence revisions.</p>}
   </section>;
 }
 
@@ -156,6 +163,7 @@ export function SubmitEvidence({ handoff, version, refresh, detailsRef }: {
 }) {
   const path = '/handoffs/' + handoff.id + '/evidence';
   const [changes, setChanges] = useState(0);
+  const [description, setDescription] = useState('');
   const staged = useData<Attachment[]>(path + '/attachments', version + changes, 'state', true);
   const commandKey = useCommandKey();
   const reload = () => setChanges((value) => value + 1);
@@ -177,10 +185,11 @@ export function SubmitEvidence({ handoff, version, refresh, detailsRef }: {
           if (writeRejected(failure)) throw failure;
           throw new ApiError(503, 'SAVE_UNKNOWN', 'Couldn’t confirm the submission. Your draft is still here. Refresh the handoff and check the latest evidence before retrying. ' + errorMessage(failure));
         }
+        setDescription('');
         refresh();
         reload();
         return 'Evidence revision submitted.';
-      }}><label>Evidence summary<textarea name="description" maxLength={5000} required /></label></ActionForm>
+      }}><label>Evidence summary<textarea name="description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={5000} required /></label></ActionForm>
     </>}
   </details>;
 }

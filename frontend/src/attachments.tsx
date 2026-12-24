@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { send } from './api';
+import { ApiError, errorMessage, get, send, writeRejected } from './api';
 import { ActionForm } from './forms';
 import { useData } from './use-data';
 
@@ -28,12 +28,42 @@ export function AttachmentList({ files, discard }: { files: Attachment[]; discar
 }
 
 export function UploadAttachment({ path, refresh }: { path: string; refresh: () => void }) {
-  return <ActionForm className="inline-form" label="Upload file" resetOnSuccess action={async (data) => {
-    await send<Attachment>(path, data);
-    refresh();
-  }}>
-    <label>PDF or PNG, up to 10 MiB<input type="file" name="file" accept=".pdf,.png" required /></label>
-  </ActionForm>;
+  const [retry, setRetry] = useState(false);
+  const [unknown, setUnknown] = useState(false);
+  const [checked, setChecked] = useState(false);
+  return <>
+    {unknown && <div className="error upload-recovery" role="alert">
+      <strong>Upload unavailable</strong>
+      <p>Your file selection is still here. Check the current attachment list before retrying to avoid uploading it twice.</p>
+      <ActionForm label="Check uploaded files" action={async () => {
+        await get<Attachment[]>(path);
+        refresh();
+        setUnknown(false);
+        setChecked(true);
+        setRetry(true);
+      }} />
+    </div>}
+    {checked && <p role="status" className="muted">Attachment list refreshed. Retry only if your intended file is missing.</p>}
+    <ActionForm className="inline-form" label={retry ? 'Retry upload' : 'Upload file'} resetOnSuccess submitDisabled={unknown} action={async (data) => {
+      try {
+        await send<Attachment>(path, data);
+        setRetry(false);
+        setUnknown(false);
+        setChecked(false);
+        refresh();
+      } catch (failure) {
+        setRetry(true);
+        setChecked(false);
+        if (!writeRejected(failure)) {
+          setUnknown(true);
+          throw new ApiError(503, 'UPLOAD_UNKNOWN', 'Upload unavailable. Your file selection is retained. ' + errorMessage(failure));
+        }
+        throw failure;
+      }
+    }}>
+      <label>PDF or PNG, up to 10 MiB<input type="file" name="file" accept=".pdf,.png" required /></label>
+    </ActionForm>
+  </>;
 }
 
 export function CardAttachments({ path, canWrite, revision }: { path: string; canWrite: boolean; revision: number }) {

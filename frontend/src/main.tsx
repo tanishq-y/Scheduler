@@ -6,6 +6,8 @@ import { AcceptInvite, RequestReset, ResetPassword, SignIn } from './identity';
 import { LiveUpdates } from './live-updates';
 import { confirmDiscardEdits } from './versioned-edit';
 import './styles.css';
+import relayHero from './assets/relay-hero.webp';
+import relayMark from './assets/scheduler-mark.svg';
 
 const url = new URL(window.location.href);
 const token = new URLSearchParams(url.hash.slice(1)).get('token') ?? '';
@@ -53,12 +55,14 @@ function App() {
     }
   }
 
+  const workspace = !!session && page === 'home';
   return <>
     <header className="topbar">
-      <a href="/" className="brand">Scheduler</a>
+      <a href="/" className="brand"><img src={relayMark} alt="" width="32" height="32" />Scheduler</a>
       {session && <div className="account"><span>{session.email}</span><button className="text-button" onClick={signOut}>Sign out</button></div>}
     </header>
-    <main className={session && page === 'home' ? 'workspace-shell' : 'auth-shell'}>
+    <main className={workspace ? 'workspace-shell' : 'auth-shell'}>
+      <div className={workspace ? 'workspace-main' : 'auth-form'}>
       {notice && <p className="success" role="status">{notice}</p>}
       {failure && <p className="error" role="alert">{failure}</p>}
       {session === undefined ? <p role="status">Checking your session…</p>
@@ -71,8 +75,13 @@ function App() {
         : page === 'forgot' ? <><h1>Reset your password</h1><RequestReset />
             <button className="text-button" onClick={() => setPage('home')}>Back to sign in</button></>
         : session ? <LiveUpdates onExpired={expireSession}><Directory account={session.email} /></LiveUpdates>
-        : <><h1>Sign in</h1><SignIn onSignedIn={setSession} />
+        : <><p className="eyebrow">YOUR PRIVATE WORKSPACE</p><h1>Keep work moving, with clarity.</h1><p className="auth-intro">Sign in to see your boards, handoffs and evidence reviews.</p><SignIn onSignedIn={setSession} />
             <button className="text-button" onClick={() => setPage('forgot')}>Forgot your password?</button></>}
+      </div>
+      {!workspace && <aside className="auth-art" aria-label="About Scheduler">
+        <img src={relayHero} alt="" aria-hidden="true" />
+        <div className="art-caption"><p className="art-kicker">IRIS RELAY</p><h2>One clear path from work to approval.</h2><p>Plan together. Review the right revision. Move forward when the requirements are met.</p></div>
+      </aside>}
     </main>
   </>;
 }

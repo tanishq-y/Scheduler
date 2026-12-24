@@ -155,7 +155,7 @@ export function LiveUpdates({ children, onExpired }: { children: ReactNode; onEx
       <versions.board.Provider value={version.board}>
         <versions.access.Provider value={version.access}>
           <div className="live-controls">
-            <span className="muted" role="status">{status}</span>
+            <span className="connection-status" data-connection={status} role="status">{status}</span>
             <button type="button" className="text-button" aria-label="Refresh live views"
               onClick={() => manualRefresh.current?.()}>Refresh</button>
           </div>
