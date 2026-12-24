@@ -491,15 +491,52 @@ test('live board refresh retains the complete loaded history when records arrive
 test('marking a notification on an older page reconciles the server count and leaves the row visible', async t => {
   const { document, server, button, reaches, text, incoming } = await start(t);
   server.notifications = [4, 3, 2, 1].map(notice);
+  document.querySelector('nav[aria-label="Workspace views"] a[href*="notifications"]').click();
   incoming('message');
   await reaches(() => button('Load older notifications'), 'Load the first notifications page');
   button('Load older notifications').click();
   await reaches(() => text().includes('Notification 1'), 'Load the older notification');
   const older = () => [...document.querySelectorAll('.notifications li')].find(row => row.textContent.includes('Notification 1'));
   [...older().querySelectorAll('button')].find(item => item.textContent === 'Mark read').click();
-  await reaches(() => document.querySelector('.notifications summary').textContent.includes('3 unread'), 'Reconcile the authoritative unread count');
+  await reaches(() => document.querySelector('.notification-heading').textContent.includes('3 unread'), 'Reconcile the authoritative unread count');
   assert.ok(older(), 'The old notification must still be visible');
   assert.ok(!older().textContent.includes('Unread'));
+});
+
+test('workspace navigation isolates boards, handoffs, settings and notifications; notification review returns to its origin', async t => {
+  const { document, server, reaches, incoming } = await start(t);
+  reviewFixture(server);
+  server.notifications = [{ ...notice(1), handoffId: 'review', title: 'Review notification' }];
+  incoming('message');
+  const nav = view => document.querySelector('nav[aria-label="Workspace views"] a[href*="view=' + view + '"]');
+  const shown = view => {
+    const node = document.querySelector('[data-workspace-view="' + view + '"]');
+    return !!node && !node.closest('[hidden]');
+  };
+  await reaches(() => nav('notifications')?.textContent.includes('1'), 'Unread badge is visible in the navigation');
+  assert.equal(shown('boards'), true);
+  assert.equal(shown('notifications'), false);
+  nav('handoffs').click();
+  await reaches(() => shown('handoffs'), 'Show only Handoffs');
+  assert.equal(shown('boards'), false);
+  assert.equal(shown('notifications'), false);
+  nav('settings').click();
+  await reaches(() => shown('settings'), 'Show only Settings');
+  assert.equal(shown('handoffs'), false);
+  assert.equal(shown('notifications'), false);
+  nav('notifications').click();
+  await reaches(() => shown('notifications'), 'Show only Notifications');
+  assert.equal(shown('workspace'), false);
+  const trigger = [...document.querySelectorAll('.notifications button')].find(node => node.textContent.trim() === 'Open handoff');
+  assert.ok(trigger);
+  trigger.click();
+  await reaches(() => document.querySelector('dialog[open] .review-back'), 'Open the dedicated review with Back');
+  assert.equal(document.querySelector('dialog[open] .review-back').textContent.trim(), '← Back');
+  document.querySelector('dialog[open] .review-back').click();
+  await reaches(() => shown('notifications') && !document.querySelector('dialog[open]') && document.activeElement === trigger, 'Back returns to the notification and restores focus');
+  nav('boards').click();
+  await reaches(() => shown('boards'), 'Return to Boards');
+  assert.equal(shown('notifications'), false);
 });
 
 test('an offline and online cycle preserves an unsaved edit and refreshes the open board', async t => {
@@ -588,7 +625,7 @@ test('one board click opens the same review as the inbox and closing restores bo
   server.failHandoffRead = false;
   button('Refresh handoff').click();
   await reaches(() => button('Approve v2')?.disabled === false, 'Enable decisions after a fresh read');
-  button('Close handoff').click();
+  button('← Back').click();
   await reaches(() => !panel() && document.activeElement === trigger, 'Close restores focus to the board trigger');
   assert.equal(window.scrollY, 160);
   document.querySelector('nav[aria-label="Workspace views"] a[href*="handoffs"]').click();
@@ -601,7 +638,7 @@ test('one board click opens the same review as the inbox and closing restores bo
   incoming('handoff');
   await reaches(() => !document.querySelector('#inbox-results-NEEDS_YOU .history-list'), 'The selected item moves to Waiting');
   assert.equal(panel().querySelector('h2').textContent, 'Release handoff');
-  button('Close handoff').click();
+  button('← Back').click();
   await reaches(() => !panel() && document.activeElement === button('Needs you'), 'A moved row returns focus to its group control');
   document.querySelector('nav[aria-label="Workspace views"] a[href*="boards"]').click();
   await reaches(() => window.scrollY === 160, 'Returning to Boards restores scroll');

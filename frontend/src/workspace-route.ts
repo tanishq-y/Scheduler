@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { confirmDiscardEdits } from './versioned-edit';
 
-export const workspaceViews = { boards: 'Boards', handoffs: 'Handoffs', settings: 'Settings' } as const;
+export const workspaceViews = { boards: 'Boards', handoffs: 'Handoffs', settings: 'Settings', notifications: 'Notifications' } as const;
 export type WorkspaceRoute = { workspace?: string; view: keyof typeof workspaceViews; board?: string; handoff?: string };
 
 function readRoute(): WorkspaceRoute {
   const params = new URLSearchParams(location.search);
   const view = params.get('view');
-  return { workspace: params.get('workspace') || undefined, view: view === 'handoffs' || view === 'settings' ? view : 'boards',
+  return { workspace: params.get('workspace') || undefined, view: view === 'handoffs' || view === 'settings' || view === 'notifications' ? view : 'boards',
     board: params.get('board') || undefined, handoff: params.get('handoff') || undefined };
 }
 

@@ -36,6 +36,8 @@ export function Directory({ account }: { account: string }) {
   const navigation = useWorkspaceRoute();
   const { route, navigate } = navigation;
   const [workspaceVersion, setWorkspaceVersion] = useState(0);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const notificationTrigger = useRef<HTMLElement | null>(null);
   const workspaces = useData<Workspace[]>('/workspaces', workspaceVersion, 'access', true);
   const current = route.workspace ? workspaces?.data?.find(({ id }) => id === route.workspace) : workspaces?.data?.[0];
 
@@ -43,8 +45,20 @@ export function Directory({ account }: { account: string }) {
     if (current && !route.workspace) navigation.setDefaultWorkspace(current.id);
   }, [current?.id, route.workspace]);
 
-  function openNotification(entry: Notification) {
+  useEffect(() => {
+    if (route.view !== 'notifications' || !notificationTrigger.current) return;
+    const trigger = notificationTrigger.current;
+    notificationTrigger.current = null;
+    const frame = requestAnimationFrame(() => {
+      if (trigger.isConnected) trigger.focus({ preventScroll: true });
+      else document.getElementById('notification-page-heading')?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [route.view]);
+
+  function openNotification(entry: Notification, trigger: HTMLElement) {
     if (!entry.workspaceId) return;
+    notificationTrigger.current = trigger;
     const sameWorkspace = current?.id === entry.workspaceId;
     navigate({ workspace: sameWorkspace ? route.workspace : entry.workspaceId, view: entry.handoffId ? 'handoffs' : 'boards',
       board: entry.boardId ?? (sameWorkspace ? route.board : undefined), handoff: entry.handoffId ?? undefined });
@@ -61,24 +75,30 @@ export function Directory({ account }: { account: string }) {
             onClick={(event) => follow(event, () => { if (current?.id !== workspace.id) navigate(target); })}>{workspace.name}</a>;
         })}
       </nav>
-      {current && <nav className="workspace-views" aria-label="Workspace views">
+      <nav className="workspace-views" aria-label="Workspace views">
         {(Object.keys(workspaceViews) as (keyof typeof workspaceViews)[])
-          .filter((view) => view !== 'settings' || current.role !== 'VIEWER').map((view) => {
+          .filter((view) => view === 'notifications' || (current && (view !== 'settings' || current.role !== 'VIEWER'))).map((view) => {
           const target = { ...route, view, handoff: undefined };
-          return <a key={view} className="nav-button" href={workspaceHref({ ...target, workspace: current.id })}
+          return <a key={view} className="nav-button" href={workspaceHref({ ...target, workspace: current?.id ?? route.workspace })}
             aria-current={route.view === view ? 'page' : undefined}
-            onClick={(event) => follow(event, () => navigate(target))}>{workspaceViews[view]}</a>;
+            onClick={(event) => follow(event, () => navigate(target))}>
+            <span>{workspaceViews[view]}</span>{view === 'notifications' && unreadCount > 0 && <span className="nav-unread" aria-label={unreadCount + ' unread'}>{unreadCount}</span>}
+          </a>;
         })}
-      </nav>}
+      </nav>
     </aside>
     <section className="workspace-content">
-      <Notifications onOpen={openNotification} />
+      <div hidden={route.view !== 'notifications'} data-workspace-view="notifications">
+        <Notifications onOpen={openNotification} onUnread={setUnreadCount} />
+      </div>
+      <div hidden={route.view === 'notifications'} data-workspace-view="workspace">
       {workspaces?.error && <p className="error" role="alert">{workspaces.error}</p>}
       {current ? <WorkspacePanel key={current.id} workspace={current} account={account} {...navigation}
         refreshWorkspace={() => setWorkspaceVersion((value) => value + 1)} />
         : workspaces?.data ? <><h1>Workspaces</h1><p>{route.workspace && workspaces.data.length
           ? 'This workspace is unavailable. Choose an accessible workspace.' : 'You have no active workspace memberships.'}</p></>
         : !workspaces?.error && <p role="status">Loading workspaces…</p>}
+      </div>
     </section>
   </div>;
 }
@@ -139,7 +159,7 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
       <p className="muted">{display(workspace.role)} · {workspace.timeZone}</p>
       {readOnly && <StatusBadge>Read-only</StatusBadge>}
     </div>
-    <div hidden={route.view !== 'boards'}>
+    <div hidden={route.view !== 'boards'} data-workspace-view="boards">
       <section className="panel">
         <h2>Boards</h2>
         {boards?.error && <p className="error" role="alert">{boards.error}</p>}
@@ -161,10 +181,11 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
       {board && <BoardPanel key={board.id} boardId={board.id} boards={boards?.data ?? []} onChange={refreshBoards}
         handoffRevision={handoffRevision} openHandoff={openHandoff} onPublished={(id) => { openHandoff(id); refreshHandoffs(); }} />}
     </div>
-    {(visitedInbox || route.view === 'handoffs') && <div hidden={route.view !== 'handoffs'}>
+    {(visitedInbox || route.view === 'handoffs') && <div hidden={route.view !== 'handoffs'} data-workspace-view="handoffs">
       <HandoffInbox workspaceId={workspace.id} select={openHandoff} selected={route.handoff} version={handoffRevision} refresh={refreshHandoffs} />
     </div>}
-    {route.view === 'settings' && <section aria-label="Settings">
+    {route.view === 'settings' && <section aria-label="Settings" data-workspace-view="settings">
+      <h2>Workspace settings</h2>
       {admin && <HandoffRouteAdmin workspaceId={workspace.id} boards={boards?.data ?? []} />}
       {board?.canManageMembers && <>
         <HandoffRecovery boardId={board.id} onChange={refreshHandoffs} />

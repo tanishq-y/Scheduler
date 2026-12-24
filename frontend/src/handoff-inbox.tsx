@@ -126,12 +126,12 @@ export function HandoffReview({ id, workspaceId, version, refresh, close }: {
   return <dialog ref={sheet} className="review-sheet" aria-labelledby="review-sheet-title"
     onCancel={(event) => { event.preventDefault(); close(); }}>
     <header className="review-sheet-header">
-      <p className="eyebrow">Handoff review</p>
-      <h2 id="review-sheet-title" ref={title} tabIndex={-1}>{handoff?.title ?? 'Handoff review'}</h2>
-      <div className="handoff-actions">
-        <button type="button" className="text-button" onClick={close}>{mobile ? 'Back' : 'Close handoff'}</button>
+      <div className="review-page-navigation">
+        <button type="button" className="review-back" onClick={close}><span aria-hidden="true">←</span> Back</button>
         <button type="button" className="text-button" onClick={refresh}>Refresh handoff</button>
       </div>
+      <p className="eyebrow">Handoff review</p>
+      <h2 id="review-sheet-title" ref={title} tabIndex={-1}>{handoff?.title ?? 'Handoff review'}</h2>
     </header>
     {handoff ? <HandoffContent handoff={handoff} path={path} version={version} refresh={refresh} failure={result?.error} />
       : <div className="review-sheet-body">{result

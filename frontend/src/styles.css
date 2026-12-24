@@ -412,3 +412,32 @@ button:disabled { cursor: not-allowed; }
 @media(prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* Exclusive workspace routes: notifications remain mounted for live updates,
+   but are not visible or keyboard-reachable from any other workspace view. */
+.sidebar a.nav-button { display:flex; align-items:center; justify-content:space-between; gap:.5rem; }
+.nav-unread { display:inline-grid; place-items:center; min-width:1.6rem; height:1.6rem; padding:0 .35rem; border-radius:999px; background:#cdebff; color:#15172e; font:700 .75rem/1 var(--font-body); }
+.notification-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:1rem; }
+.notification-heading h1 { margin-bottom:.25rem; }
+.notifications .history-list > li { padding:1rem .5rem; }
+.notifications .history-list > li > .text-button { margin-right:1rem; }
+.notifications .history-list > li > .inline-form { display:inline-block; margin-top:.25rem; }
+.notifications .history-list > li p { margin-inline:0; }
+[data-workspace-view="settings"] > h2 { margin-top:1rem; }
+/* Full-viewport review retains native dialog focus management and route history. */
+html:has(.review-sheet[open]) { scrollbar-gutter:auto; }
+.review-sheet { inset:0; width:100vw; max-width:100vw; border:0; }
+.review-sheet-header, .review-sheet-body, .review-actions {
+  padding-inline:max(clamp(1rem,4vw,2rem),calc((100% - 74rem) / 2));
+}
+.review-page-navigation { display:flex; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:.75rem; flex-wrap:wrap; }
+.review-back { display:inline-flex; align-items:center; justify-content:center; gap:.6rem; min-width:6rem; min-height:44px; border:1px solid var(--control-outline); color:var(--ink); background:var(--surface); text-decoration:none; font-weight:700; }
+.review-back:enabled:hover { background:var(--action-tint); color:var(--action-hover); border-color:var(--action); }
+.review-back > span { font-size:1.3rem; line-height:1; }
+.review-overview:has(> :only-child) { grid-template-columns:minmax(0,1fr); }
+@media(max-width:40rem) {
+  .review-sheet { inset:var(--review-top,0px) 0 auto; width:100vw; height:var(--review-height,100dvh); max-height:var(--review-height,100dvh); }
+  .review-sheet-header, .review-sheet-body, .review-actions { padding-inline:clamp(.75rem,4vw,1rem); }
+  .review-page-navigation { margin-bottom:.45rem; }
+  .review-page-navigation .text-button { font-size:.875rem; }
+}
