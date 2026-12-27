@@ -149,7 +149,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
 
   return <section className="panel kanban">
     <div className="board-heading">
-      <h2 ref={heading} tabIndex={-1}>{snapshot.board.title}</h2>
+      <h2 id="kanban-board-heading" ref={heading} tabIndex={-1}>{snapshot.board.title}</h2>
       <button type="button" className="text-button" onClick={refreshBoard}>Refresh board</button>
     </div>
     {error && <p role="alert" className="error">{error}</p>}
@@ -185,6 +185,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
         onDrop={snapshot.canWrite && !compact ? (event) => drop(event, column, null) : undefined}>
         <div className="column-heading">
           <h3 id={'column-' + column.id}>{column.title}</h3>
+          <span className="column-count" aria-label={snapshot.cards.filter(card => card.columnId === column.id).length + ' visible cards'}>{snapshot.cards.filter(card => card.columnId === column.id).length}</span>
           {column.title !== categories[column.category] && <span className="muted">{categories[column.category]}</span>}
         </div>
         {snapshot.cards.filter((card) => card.columnId === column.id).map((card) => <article className="kanban-card" key={card.id}

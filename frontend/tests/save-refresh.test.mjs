@@ -66,6 +66,11 @@ async function start(t) {
     evidence: undefined,
     decisions: [],
     decisionResponseLost: false,
+    staged: [],
+    stagedReads: 0,
+    holdStagedRead: undefined,
+    uploadCount: 0,
+    uploadOutcome: 'unknown',
     notifications: [],
     failOlderHistory: false,
     holdOlderHistory: undefined,
@@ -150,6 +155,21 @@ async function start(t) {
         return server.handoffReview ? json(server.handoffReview) : json({ message: 'Unavailable' }, 404);
       case '/handoffs/review/evidence': return json(server.evidence);
       case '/handoffs/review/attachments': return json([]);
+      case '/handoffs/review/evidence/attachments':
+        if (options.method !== 'POST') {
+          server.stagedReads += 1;
+          const staged = [...server.staged];
+          await server.holdStagedRead;
+          return json(staged);
+        }
+        server.uploadCount += 1;
+        if (server.uploadOutcome === 'unknown') throw new TypeError('Upload response lost');
+        if (server.uploadOutcome === 'rejected') return json({ message: 'Invalid upload' }, 400);
+        { const file = { id: 'staged-one', filename: 'qa-smoke-v2.pdf', byteSize: 8 };
+          server.staged.push(file);
+          if (server.uploadOutcome === 'saved-response-lost') throw new TypeError('Upload response lost after saving');
+          return json(file); }
+
       case '/handoffs/review/history': return json(page());
       case '/handoffs/review/evidence/approve': {
         const { deliveryId } = JSON.parse(options.body);
@@ -480,15 +500,71 @@ test('live board refresh retains the complete loaded history when records arrive
 test('marking a notification on an older page reconciles the server count and leaves the row visible', async t => {
   const { document, server, button, reaches, text, incoming } = await start(t);
   server.notifications = [4, 3, 2, 1].map(notice);
+  document.querySelector('nav[aria-label="Workspace views"] a[href*="notifications"]').click();
   incoming('message');
   await reaches(() => button('Load older notifications'), 'Load the first notifications page');
   button('Load older notifications').click();
   await reaches(() => text().includes('Notification 1'), 'Load the older notification');
   const older = () => [...document.querySelectorAll('.notifications li')].find(row => row.textContent.includes('Notification 1'));
   [...older().querySelectorAll('button')].find(item => item.textContent === 'Mark read').click();
-  await reaches(() => document.querySelector('.notifications summary').textContent.includes('3 unread'), 'Reconcile the authoritative unread count');
+  await reaches(() => document.querySelector('.notification-heading').textContent.includes('3 unread'), 'Reconcile the authoritative unread count');
   assert.ok(older(), 'The old notification must still be visible');
   assert.ok(!older().textContent.includes('Unread'));
+});
+
+test('workspace navigation isolates boards, handoffs, settings and notifications; notification review returns to its origin', async t => {
+  const { document, server, reaches, incoming } = await start(t);
+  reviewFixture(server);
+  server.notifications = [{ ...notice(1), handoffId: 'review', title: 'Review notification' }];
+  incoming('message');
+  const nav = view => document.querySelector('nav[aria-label="Workspace views"] a[href*="view=' + view + '"]');
+  const shown = view => {
+    const node = document.querySelector('[data-workspace-view="' + view + '"]');
+    return !!node && !node.closest('[hidden]');
+  };
+  await reaches(() => nav('notifications')?.textContent.includes('1'), 'Unread badge is visible in the navigation');
+  assert.equal(shown('boards'), true);
+  assert.equal(shown('notifications'), false);
+  nav('handoffs').click();
+  await reaches(() => shown('handoffs'), 'Show only Handoffs');
+  assert.equal(shown('boards'), false);
+  assert.equal(shown('notifications'), false);
+  nav('settings').click();
+  await reaches(() => shown('settings'), 'Show only Settings');
+  assert.equal(shown('handoffs'), false);
+  assert.equal(shown('notifications'), false);
+  nav('notifications').click();
+  await reaches(() => shown('notifications'), 'Show only Notifications');
+  assert.equal(shown('workspace'), false);
+  const trigger = [...document.querySelectorAll('.notifications button')].find(node => node.textContent.trim() === 'Open handoff');
+  assert.ok(trigger);
+  trigger.click();
+  await reaches(() => document.querySelector('dialog[open] .review-back'), 'Open the dedicated review with Back');
+  const review = document.querySelector('dialog[open]');
+  const heading = review.querySelector('h2');
+  assert.equal(document.activeElement, heading);
+  assert.deepEqual([...review.querySelectorAll('header h2, header button')].slice(1).map(node => node.textContent.trim()),
+    ['\u2190 Back', 'Refresh handoff']);
+  document.querySelector('dialog[open] .review-back').click();
+  await reaches(() => shown('notifications') && !document.querySelector('dialog[open]') && document.activeElement === trigger, 'Back returns to the notification and restores focus');
+  nav('boards').click();
+  await reaches(() => shown('boards'), 'Return to Boards');
+  assert.equal(shown('notifications'), false);
+});
+
+test('opening a board notification focuses the board and Back restores the notification action', async t => {
+  const { window, document, server, reaches, button, incoming } = await start(t);
+  server.notifications = [notice(1)];
+  incoming('message');
+  document.querySelector('nav[aria-label="Workspace views"] a[href*="view=notifications"]').click();
+  await reaches(() => button('Open board'), 'Show the board notification');
+  const open = button('Open board');
+  open.focus();
+  open.click();
+  await reaches(() => document.activeElement === document.querySelector('.kanban h2'), 'Focus the loaded board heading');
+  assert.equal(document.activeElement.textContent, 'Engineering');
+  window.history.back();
+  await reaches(() => document.activeElement === open, 'Return focus to the original notification action');
 });
 
 test('an offline and online cycle preserves an unsaved edit and refreshes the open board', async t => {
@@ -557,16 +633,27 @@ test('one board click opens the same review as the inbox and closing restores bo
   trigger.click();
   await reaches(() => button('Approve v2'), 'Open the current review without visiting the inbox');
   const panel = () => document.querySelector('dialog[open]');
-  assert.match(panel().textContent, /Next actorasha@example\.test.*Agreed deadline.*same-name\.pdf/s);
+  assert.match(panel().textContent, /Next actorasha@example\.test/);
+  assert.match(panel().textContent, /Agreed deadline/);
+  assert.match(panel().textContent, /same-name\.pdf/);
+  const reviewGrid = panel().querySelector('.review-grid');
+  assert.deepEqual([...reviewGrid.children].map(node => node.getAttribute('aria-label')),
+    ['Current delivery evidence', 'Deadline status', 'Evidence revisions', 'Handoff requirement']);
+  const activityDisclosure = panel().querySelector('.review-activity');
+  assert.equal(activityDisclosure.open, false, 'Full activity is collapsed by default');
+  activityDisclosure.open = true;
+  assert.equal(activityDisclosure.open, true);
   server.failHandoffRead = true;
   button('Refresh handoff').click();
   await reaches(() => panel().textContent.includes('Couldn’t refresh the handoff.'), 'Announce the failed refresh');
-  assert.match(panel().textContent, /Agreed deadline.*same-name\.pdf/s);
+  assert.match(panel().textContent, /Agreed deadline/);
+  assert.match(panel().textContent, /same-name\.pdf/);
   assert.equal(button('Approve v2').disabled, true);
+  assert.equal(activityDisclosure.open, true, 'Activity remains open on refresh');
   server.failHandoffRead = false;
   button('Refresh handoff').click();
   await reaches(() => button('Approve v2')?.disabled === false, 'Enable decisions after a fresh read');
-  button('Close handoff').click();
+  button('← Back').click();
   await reaches(() => !panel() && document.activeElement === trigger, 'Close restores focus to the board trigger');
   assert.equal(window.scrollY, 160);
   document.querySelector('nav[aria-label="Workspace views"] a[href*="handoffs"]').click();
@@ -579,12 +666,81 @@ test('one board click opens the same review as the inbox and closing restores bo
   incoming('handoff');
   await reaches(() => !document.querySelector('#inbox-results-NEEDS_YOU .history-list'), 'The selected item moves to Waiting');
   assert.equal(panel().querySelector('h2').textContent, 'Release handoff');
-  button('Close handoff').click();
+  button('← Back').click();
   await reaches(() => !panel() && document.activeElement === button('Needs you'), 'A moved row returns focus to its group control');
   document.querySelector('nav[aria-label="Workspace views"] a[href*="boards"]').click();
   await reaches(() => window.scrollY === 160, 'Returning to Boards restores scroll');
   assert.equal(document.querySelector('input[name=q]'), search);
   assert.equal(search.value, 'release');
+});
+
+test('unknown upload blocks retries until the attachment list is checked and retains the evidence draft', async t => {
+  const { window, document, server, button, reaches, change, incoming } = await start(t);
+  reviewFixture(server);
+  server.handoffReview.status = 'IN_PROGRESS';
+  server.handoffReview.yourSide = 'FULFILLER';
+  server.handoffInbox[0] = { ...server.handoffInbox[0], ...server.handoffReview };
+  incoming('board');
+  await reaches(() => button('Open handoff review'), 'Open the QA handoff');
+  button('Open handoff review').click();
+  await reaches(() => button('Upload or submit evidence'), 'Show the submit panel');
+  button('Upload or submit evidence').click();
+  await reaches(() => document.querySelector('dialog[open] textarea[name=description]'), 'Show staged upload form');
+  const reviewDialog = document.querySelector('dialog[open]');
+  const draft = reviewDialog.querySelector('textarea[name=description]');
+  change(draft, 'Retain this exact draft');
+  const fileInput = reviewDialog.querySelector('input[type=file]');
+  Object.defineProperty(fileInput, 'files', { configurable: true, value: [new window.File(['test'], 'qa-smoke-v2.pdf', { type: 'application/pdf' })] });
+  // JSDOM does not model a full native file chooser; submit the form event explicitly.
+  fileInput.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await reaches(() => button('Retry upload')?.disabled, 'Unknown upload must block retry');
+  assert.equal(server.uploadCount, 1);
+  assert.equal(draft.value, 'Retain this exact draft');
+  button('Check uploaded files').click();
+  await reaches(() => button('Retry upload')?.disabled === false, 'Enable explicit retry only after list check');
+  assert.equal(server.uploadCount, 1);
+  assert.equal(reviewDialog.querySelector('textarea[name=description]').value, 'Retain this exact draft');
+  server.uploadOutcome = 'saved';
+  fileInput.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await reaches(() => server.staged.length === 1, 'Retry stages one file');
+  assert.equal(server.uploadCount, 2);
+});
+
+test('checking a saved upload publishes the same attachment read and clears the duplicate retry', async t => {
+  const { window, document, server, button, reaches, change, incoming } = await start(t);
+  reviewFixture(server);
+  server.handoffReview.status = 'IN_PROGRESS';
+  server.handoffReview.yourSide = 'FULFILLER';
+  server.handoffInbox[0] = { ...server.handoffInbox[0], ...server.handoffReview };
+  server.uploadOutcome = 'saved-response-lost';
+  incoming('board');
+  await reaches(() => button('Open handoff review'), 'Open the QA handoff');
+  button('Open handoff review').click();
+  await reaches(() => button('Upload or submit evidence'), 'Show the submit panel');
+  button('Upload or submit evidence').click();
+  const review = document.querySelector('dialog[open]');
+  await reaches(() => review.querySelector('textarea[name=description]'), 'Load the attachment list');
+  const draft = review.querySelector('textarea[name=description]');
+  change(draft, 'Keep this draft through upload recovery');
+  const input = review.querySelector('input[type=file]');
+  Object.defineProperty(input, 'files', { value: [new window.File(['test-pdf'], 'qa-smoke-v2.pdf')] });
+  input.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await reaches(() => button('Retry upload')?.disabled, 'Prevent a duplicate while the response is unknown');
+  assert.equal(server.staged.length, 1);
+  const reads = server.stagedReads;
+  const ready = deferred();
+  server.holdStagedRead = ready.promise;
+  button('Check uploaded files').click();
+  await reaches(() => server.stagedReads === reads + 1, 'Wait for the explicit attachment read');
+  assert.equal(button('Retry upload').disabled, true);
+  assert.equal(review.querySelector('[href="/api/v1/files/staged-one"]'), null);
+  ready.resolve();
+  await reaches(() => review.querySelector('[href="/api/v1/files/staged-one"]'), 'Render the checked file directly');
+  assert.equal(server.stagedReads, reads + 1);
+  assert.equal(server.uploadCount, 1);
+  assert.equal(button('Retry upload'), undefined);
+  assert.equal(review.querySelector('input[type=file]').files.length, 0);
+  assert.equal(draft.value, 'Keep this draft through upload recovery');
 });
 
 test('approval refuses a superseded UUID and checks a lost approval receipt without repeating the write', async t => {

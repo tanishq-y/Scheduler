@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { errorMessage, send } from './api';
 import { ActionForm } from './forms';
 import { usePagedHistory, type HistoryPage } from './paged-history';
@@ -37,14 +37,16 @@ const labels: Record<string, string> = {
   CARD_ARCHIVED: 'Card archived',
 };
 
-export function Notifications({ onOpen }: { onOpen: (entry: Notification) => void }) {
+export function Notifications({ onOpen, onUnread }: { onOpen: (entry: Notification, trigger: HTMLElement) => void; onUnread: (count: number) => void }) {
   const [version, setVersion] = useState(0);
   const { first: page, items, next, loading, error, cursorInvalid, loadOlder, refresh } =
     usePagedHistory<Notification, Page>('/notifications', version, 'activity');
   const unread = page?.unreadCount ?? 0;
+  useEffect(() => onUnread(unread), [unread, onUnread]);
 
-  return <details className="panel notifications">
-    <summary>Notifications{unread > 0 && <span className="muted"> · {unread} unread</span>}</summary>
+  return <section className="panel notifications" aria-labelledby="notification-page-heading">
+    <div className="notification-heading"><div><h1 id="notification-page-heading" tabIndex={-1}>Notifications</h1><p className="muted">{unread} unread · Activity across your workspaces</p></div>
+      <button type="button" className="text-button" disabled={loading} onClick={refresh}>Refresh</button></div>
     {error !== undefined && <p className="error" role="alert">{cursorInvalid
       ? 'The older notification position is unavailable. Refresh notifications to start from the latest entries.' : errorMessage(error)}</p>}
     {!page && !error && <p role="status">Loading notifications…</p>}
@@ -54,7 +56,7 @@ export function Notifications({ onOpen }: { onOpen: (entry: Notification) => voi
         <p><strong>{labels[entry.eventType] ?? 'Board updated'}</strong>{!entry.readAt && <span className="muted"> · Unread</span>}</p>
         {entry.title && <p>{entry.title}</p>}
         <p className="muted"><time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString()}</time></p>
-        {(entry.boardId || entry.handoffId) && <button type="button" className="text-button" onClick={() => onOpen(entry)}>
+        {(entry.boardId || entry.handoffId) && <button type="button" className="text-button" onClick={(event) => onOpen(entry, event.currentTarget)}>
           {entry.handoffId ? 'Open handoff' : 'Open board'}
         </button>}
         {!entry.readAt && <ActionForm className="inline-form" label="Mark read" action={async () => {
@@ -67,5 +69,5 @@ export function Notifications({ onOpen }: { onOpen: (entry: Notification) => voi
     {next && <button type="button" className="text-button" disabled={loading} onClick={loadOlder}>
       Load older notifications
     </button>}
-  </details>;
+  </section>;
 }
