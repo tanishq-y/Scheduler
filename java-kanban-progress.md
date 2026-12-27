@@ -410,3 +410,15 @@ The hosted smoke used ordinary application requests through the public Vercel or
 The first synthetic production sample measured **4.913 s** from v2 submission to approval, **46.355 s** from handoff publish to clearing the last required gate, and **0 failures in 2 evidence uploads**. These timings reflect a scripted smoke with one card. The [Week 7 pilot](#week-7--release-staging-and-recovery) remains the local board and live-update baseline.
 
 For the next pilot sample, record the environment and observation window, count approved and unresolved handoffs separately, and divide failed uploads by all upload attempts. Record time to identify the next action only after the first-time viewer sessions resume. The [synthetic walkthrough](docs/demo/README.md) and [post-release checks](java-kanban-release-runbook.md#post-release-checks) cover how to reproduce the functional measurements.
+
+## Iris Relay V4 follow-up
+
+On 27 December 2026, the three fixes passed in the in-app Chromium browser against the isolated Docker Compose project `scheduler-iris-review`. Readiness reported `UP`. The rebuilt Iris frontend served `index-CGhGRWtq.js` with the existing Spring Boot image `scheduler-rel01:f513d31` and local PostgreSQL and RustFS. Frontend type checking, the production build, and all 27 frontend tests passed.
+
+| Check | Browser result |
+| --- | --- |
+| Upload recovery | The local proxy returned a lost receipt after the backend saved an 80-byte PNG with HTTP 201. Retry stayed disabled while the attachment check was delayed. The checked list showed exactly one PNG, the matching upload cleared the old file selection, and the evidence summary stayed intact. The browser download matched the original byte for byte. |
+| Review keyboard navigation | Enter on the blocked card's **Open handoff review** action focused the review heading. Tab reached **Back**, then **Refresh handoff**. Enter on **Back** restored focus to the card's review action. |
+| Notification keyboard navigation | Enter on **Open board** focused the **Engineering** heading. Tab reached **Refresh board**. Browser Back returned focus to the original **Open board** action. |
+
+[Repeat the Iris Relay checks](java-kanban-release-runbook.md#verify-iris-relay-upload-recovery-and-keyboard-navigation)

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
-import { ApiError, errorMessage, get, send, writeRejected } from './api';
+import { ApiError, errorMessage, send, writeRejected } from './api';
 import { ActionForm } from './forms';
-import { useData } from './use-data';
+import { useRefreshableData } from './use-data';
 
 export type Attachment = { id: string; filename: string; contentType: string; byteSize: number };
 
@@ -27,53 +27,65 @@ export function AttachmentList({ files, discard }: { files: Attachment[]; discar
   </ul>;
 }
 
-export function UploadAttachment({ path, refresh }: { path: string; refresh: () => void }) {
+export function UploadAttachment({ path, files, reload }: {
+  path: string; files: Attachment[]; reload: () => Promise<Attachment[] | undefined>;
+}) {
+  const input = useRef<HTMLInputElement>(null);
   const [retry, setRetry] = useState(false);
-  const [unknown, setUnknown] = useState(false);
-  const [checked, setChecked] = useState(false);
+  const [unknown, setUnknown] = useState<{ filename: string; size: number; before: Set<string> }>();
+  const [notice, setNotice] = useState('');
+  const [formVersion, setFormVersion] = useState(0);
   return <>
     {unknown && <div className="error upload-recovery" role="alert">
       <strong>Upload unavailable</strong>
       <p>Your file selection is still here. Check the current attachment list before retrying to avoid uploading it twice.</p>
       <ActionForm label="Check uploaded files" action={async () => {
-        await get<Attachment[]>(path);
-        refresh();
-        setUnknown(false);
-        setChecked(true);
-        setRetry(true);
+        const current = await reload();
+        if (!current) throw new Error('The attachment check was interrupted.');
+        const found = current.some((file) => !unknown.before.has(file.id)
+          && file.filename === unknown.filename && file.byteSize === unknown.size);
+        setUnknown(undefined);
+        setRetry(!found);
+        setNotice(found ? 'A matching upload is already in the attachment list.'
+          : 'Attachment list refreshed. Retry only if your intended file is missing.');
+        if (found) setFormVersion((value) => value + 1);
       }} />
     </div>}
-    {checked && <p role="status" className="muted">Attachment list refreshed. Retry only if your intended file is missing.</p>}
-    <ActionForm className="inline-form" label={retry ? 'Retry upload' : 'Upload file'} resetOnSuccess submitDisabled={unknown} action={async (data) => {
-      try {
-        await send<Attachment>(path, data);
-        setRetry(false);
-        setUnknown(false);
-        setChecked(false);
-        refresh();
-      } catch (failure) {
-        setRetry(true);
-        setChecked(false);
-        if (!writeRejected(failure)) {
-          setUnknown(true);
-          throw new ApiError(503, 'UPLOAD_UNKNOWN', 'Upload unavailable. Your file selection is retained. ' + errorMessage(failure));
+    {notice && <p role="status" className="muted">{notice}</p>}
+    <ActionForm key={formVersion} className="inline-form" label={retry ? 'Retry upload' : 'Upload file'}
+      resetOnSuccess submitDisabled={!!unknown} action={async (data) => {
+        const selected = input.current?.files?.[0];
+        if (!selected) return;
+        const before = new Set(files.map((file) => file.id));
+        setNotice('');
+        try {
+          await send<Attachment>(path, data);
+          setRetry(false);
+          void reload().catch(() => {});
+        } catch (failure) {
+          setRetry(true);
+          if (!writeRejected(failure)) {
+            const filename = (selected.name.replaceAll('\\', '/').split('/').pop() ?? '').trim();
+            setUnknown({ filename, size: selected.size, before });
+            throw new ApiError(503, 'UPLOAD_UNKNOWN', 'Upload unavailable. Your file selection is retained. ' + errorMessage(failure));
+          }
+          throw failure;
         }
-        throw failure;
-      }
-    }}>
-      <label>PDF or PNG, up to 10 MiB<input type="file" name="file" accept=".pdf,.png" required /></label>
+      }}>
+      <label>PDF or PNG, up to 10 MiB<input ref={input} type="file" name="file" accept=".pdf,.png" required disabled={!!unknown} /></label>
     </ActionForm>
   </>;
 }
 
 export function CardAttachments({ path, canWrite, revision }: { path: string; canWrite: boolean; revision: number }) {
-  const [changes, setChanges] = useState(0);
   const attachments = path + '/attachments';
-  const result = useData<Attachment[]>(attachments, revision + changes);
+  const { result, reload } = useRefreshableData<Attachment[]>(attachments, revision, 'state', true);
   return <section>
     <h3>Card attachments</h3>
     {result?.error && <p className="error" role="alert">{result.error}</p>}
-    {result?.data && <AttachmentList files={result.data} />}
-    {canWrite && <UploadAttachment path={attachments} refresh={() => setChanges((value) => value + 1)} />}
+    {result?.data && <>
+      <AttachmentList files={result.data} />
+      {canWrite && <UploadAttachment path={attachments} files={result.data} reload={reload} />}
+    </>}
   </section>;
 }

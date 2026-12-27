@@ -5,7 +5,7 @@ import { HistoryAuthor } from './board-history';
 import { ActionForm, field } from './forms';
 import type { Event, Shared } from './handoff-data';
 import { StatusBadge } from './status-badge';
-import { useData } from './use-data';
+import { useData, useRefreshableData } from './use-data';
 
 export type Delivery = { id: string; revisionNumber: number; submitter: string; description: string; createdAt: string; files: Attachment[] };
 type Acceptance = { deliveryRevisionId: string; approver: string; createdAt: string };
@@ -162,20 +162,18 @@ export function SubmitEvidence({ handoff, version, refresh, detailsRef }: {
   handoff: Shared; version: number; refresh: () => void; detailsRef: RefObject<HTMLDetailsElement | null>;
 }) {
   const path = '/handoffs/' + handoff.id + '/evidence';
-  const [changes, setChanges] = useState(0);
   const [description, setDescription] = useState('');
-  const staged = useData<Attachment[]>(path + '/attachments', version + changes, 'state', true);
+  const { result: staged, reload } = useRefreshableData<Attachment[]>(path + '/attachments', version, 'state', true);
   const commandKey = useCommandKey();
-  const reload = () => setChanges((value) => value + 1);
   return <details ref={detailsRef} className="handoff-setting">
     <summary>Prepare evidence revision</summary>
     {staged?.error && <p className="error" role="alert">{staged.error}</p>}
     {staged?.data && <>
       <AttachmentList files={staged.data} discard={async (id) => {
         await send('/handoffs/' + handoff.id + '/staged-files/' + id, undefined, 'DELETE');
-        reload();
+        void reload().catch(() => {});
       }} />
-      {staged.data.length < 5 && <UploadAttachment path={path + '/attachments'} refresh={reload} />}
+      {staged.data.length < 5 && <UploadAttachment path={path + '/attachments'} files={staged.data} reload={reload} />}
       <ActionForm label="Submit evidence revision" submitDisabled={!!staged.error} resetOnSuccess action={async (data) => {
         const body = { expectedVersion: handoff.version, description: field(data, 'description'),
           attachmentIds: staged.data?.map((file) => file.id) ?? [] };
@@ -187,7 +185,7 @@ export function SubmitEvidence({ handoff, version, refresh, detailsRef }: {
         }
         setDescription('');
         refresh();
-        reload();
+        void reload().catch(() => {});
         return 'Evidence revision submitted.';
       }}><label>Evidence summary<textarea name="description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={5000} required /></label></ActionForm>
     </>}

@@ -149,7 +149,7 @@ export function Kanban({ boardId, boards, onDirectoryChange, openHandoff, handof
 
   return <section className="panel kanban">
     <div className="board-heading">
-      <h2 ref={heading} tabIndex={-1}>{snapshot.board.title}</h2>
+      <h2 id="kanban-board-heading" ref={heading} tabIndex={-1}>{snapshot.board.title}</h2>
       <button type="button" className="text-button" onClick={refreshBoard}>Refresh board</button>
     </div>
     {error && <p role="alert" className="error">{error}</p>}

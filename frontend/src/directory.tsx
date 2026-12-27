@@ -38,6 +38,8 @@ export function Directory({ account }: { account: string }) {
   const [workspaceVersion, setWorkspaceVersion] = useState(0);
   const [unreadCount, setUnreadCount] = useState(0);
   const notificationTrigger = useRef<HTMLElement | null>(null);
+  const focusBoardFromNotice = useRef(false);
+  const workspaceView = useRef<HTMLDivElement>(null);
   const workspaces = useData<Workspace[]>('/workspaces', workspaceVersion, 'access', true);
   const current = route.workspace ? workspaces?.data?.find(({ id }) => id === route.workspace) : workspaces?.data?.[0];
 
@@ -46,6 +48,16 @@ export function Directory({ account }: { account: string }) {
   }, [current?.id, route.workspace]);
 
   useEffect(() => {
+    if (route.view === 'boards' && focusBoardFromNotice.current) {
+      focusBoardFromNotice.current = false;
+      const frame = requestAnimationFrame(() => {
+        const view = workspaceView.current;
+        const target = view?.querySelector<HTMLElement>('#kanban-board-heading')
+          ?? view?.querySelector<HTMLElement>('#workspace-boards-heading') ?? view;
+        target?.focus();
+      });
+      return () => cancelAnimationFrame(frame);
+    }
     if (route.view !== 'notifications' || !notificationTrigger.current) return;
     const trigger = notificationTrigger.current;
     notificationTrigger.current = null;
@@ -58,10 +70,13 @@ export function Directory({ account }: { account: string }) {
 
   function openNotification(entry: Notification, trigger: HTMLElement) {
     if (!entry.workspaceId) return;
-    notificationTrigger.current = trigger;
     const sameWorkspace = current?.id === entry.workspaceId;
-    navigate({ workspace: sameWorkspace ? route.workspace : entry.workspaceId, view: entry.handoffId ? 'handoffs' : 'boards',
+    const opened = navigate({ workspace: sameWorkspace ? route.workspace : entry.workspaceId, view: entry.handoffId ? 'handoffs' : 'boards',
       board: entry.boardId ?? (sameWorkspace ? route.board : undefined), handoff: entry.handoffId ?? undefined });
+    if (opened) {
+      notificationTrigger.current = trigger;
+      focusBoardFromNotice.current = !entry.handoffId;
+    }
   }
 
   return <div className="directory">
@@ -91,7 +106,7 @@ export function Directory({ account }: { account: string }) {
       <div hidden={route.view !== 'notifications'} data-workspace-view="notifications">
         <Notifications onOpen={openNotification} onUnread={setUnreadCount} />
       </div>
-      <div hidden={route.view === 'notifications'} data-workspace-view="workspace">
+      <div ref={workspaceView} tabIndex={-1} hidden={route.view === 'notifications'} data-workspace-view="workspace">
       {workspaces?.error && <p className="error" role="alert">{workspaces.error}</p>}
       {current ? <WorkspacePanel key={current.id} workspace={current} account={account} {...navigation}
         refreshWorkspace={() => setWorkspaceVersion((value) => value + 1)} />
@@ -161,7 +176,7 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
     </div>
     <div hidden={route.view !== 'boards'} data-workspace-view="boards">
       <section className="panel">
-        <h2>Boards</h2>
+        <h2 id="workspace-boards-heading" tabIndex={-1}>Boards</h2>
         {boards?.error && <p className="error" role="alert">{boards.error}</p>}
         {route.board && boards?.data && !board && <p className="empty-state">This board is unavailable. Choose an accessible board.</p>}
         {boards?.data?.length === 0 && <p>You have no boards in this workspace.</p>}

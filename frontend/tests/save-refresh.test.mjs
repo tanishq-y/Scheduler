@@ -67,6 +67,8 @@ async function start(t) {
     decisions: [],
     decisionResponseLost: false,
     staged: [],
+    stagedReads: 0,
+    holdStagedRead: undefined,
     uploadCount: 0,
     uploadOutcome: 'unknown',
     notifications: [],
@@ -154,12 +156,19 @@ async function start(t) {
       case '/handoffs/review/evidence': return json(server.evidence);
       case '/handoffs/review/attachments': return json([]);
       case '/handoffs/review/evidence/attachments':
-        if (options.method !== 'POST') return json(server.staged);
+        if (options.method !== 'POST') {
+          server.stagedReads += 1;
+          const staged = [...server.staged];
+          await server.holdStagedRead;
+          return json(staged);
+        }
         server.uploadCount += 1;
         if (server.uploadOutcome === 'unknown') throw new TypeError('Upload response lost');
         if (server.uploadOutcome === 'rejected') return json({ message: 'Invalid upload' }, 400);
         { const file = { id: 'staged-one', filename: 'qa-smoke-v2.pdf', byteSize: 8 };
-          server.staged.push(file); return json(file); }
+          server.staged.push(file);
+          if (server.uploadOutcome === 'saved-response-lost') throw new TypeError('Upload response lost after saving');
+          return json(file); }
 
       case '/handoffs/review/history': return json(page());
       case '/handoffs/review/evidence/approve': {
@@ -531,12 +540,31 @@ test('workspace navigation isolates boards, handoffs, settings and notifications
   assert.ok(trigger);
   trigger.click();
   await reaches(() => document.querySelector('dialog[open] .review-back'), 'Open the dedicated review with Back');
-  assert.equal(document.querySelector('dialog[open] .review-back').textContent.trim(), '← Back');
+  const review = document.querySelector('dialog[open]');
+  const heading = review.querySelector('h2');
+  assert.equal(document.activeElement, heading);
+  assert.deepEqual([...review.querySelectorAll('header h2, header button')].slice(1).map(node => node.textContent.trim()),
+    ['\u2190 Back', 'Refresh handoff']);
   document.querySelector('dialog[open] .review-back').click();
   await reaches(() => shown('notifications') && !document.querySelector('dialog[open]') && document.activeElement === trigger, 'Back returns to the notification and restores focus');
   nav('boards').click();
   await reaches(() => shown('boards'), 'Return to Boards');
   assert.equal(shown('notifications'), false);
+});
+
+test('opening a board notification focuses the board and Back restores the notification action', async t => {
+  const { window, document, server, reaches, button, incoming } = await start(t);
+  server.notifications = [notice(1)];
+  incoming('message');
+  document.querySelector('nav[aria-label="Workspace views"] a[href*="view=notifications"]').click();
+  await reaches(() => button('Open board'), 'Show the board notification');
+  const open = button('Open board');
+  open.focus();
+  open.click();
+  await reaches(() => document.activeElement === document.querySelector('.kanban h2'), 'Focus the loaded board heading');
+  assert.equal(document.activeElement.textContent, 'Engineering');
+  window.history.back();
+  await reaches(() => document.activeElement === open, 'Return focus to the original notification action');
 });
 
 test('an offline and online cycle preserves an unsaved edit and refreshes the open board', async t => {
@@ -676,6 +704,43 @@ test('unknown upload blocks retries until the attachment list is checked and ret
   fileInput.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await reaches(() => server.staged.length === 1, 'Retry stages one file');
   assert.equal(server.uploadCount, 2);
+});
+
+test('checking a saved upload publishes the same attachment read and clears the duplicate retry', async t => {
+  const { window, document, server, button, reaches, change, incoming } = await start(t);
+  reviewFixture(server);
+  server.handoffReview.status = 'IN_PROGRESS';
+  server.handoffReview.yourSide = 'FULFILLER';
+  server.handoffInbox[0] = { ...server.handoffInbox[0], ...server.handoffReview };
+  server.uploadOutcome = 'saved-response-lost';
+  incoming('board');
+  await reaches(() => button('Open handoff review'), 'Open the QA handoff');
+  button('Open handoff review').click();
+  await reaches(() => button('Upload or submit evidence'), 'Show the submit panel');
+  button('Upload or submit evidence').click();
+  const review = document.querySelector('dialog[open]');
+  await reaches(() => review.querySelector('textarea[name=description]'), 'Load the attachment list');
+  const draft = review.querySelector('textarea[name=description]');
+  change(draft, 'Keep this draft through upload recovery');
+  const input = review.querySelector('input[type=file]');
+  Object.defineProperty(input, 'files', { value: [new window.File(['test-pdf'], 'qa-smoke-v2.pdf')] });
+  input.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await reaches(() => button('Retry upload')?.disabled, 'Prevent a duplicate while the response is unknown');
+  assert.equal(server.staged.length, 1);
+  const reads = server.stagedReads;
+  const ready = deferred();
+  server.holdStagedRead = ready.promise;
+  button('Check uploaded files').click();
+  await reaches(() => server.stagedReads === reads + 1, 'Wait for the explicit attachment read');
+  assert.equal(button('Retry upload').disabled, true);
+  assert.equal(review.querySelector('[href="/api/v1/files/staged-one"]'), null);
+  ready.resolve();
+  await reaches(() => review.querySelector('[href="/api/v1/files/staged-one"]'), 'Render the checked file directly');
+  assert.equal(server.stagedReads, reads + 1);
+  assert.equal(server.uploadCount, 1);
+  assert.equal(button('Retry upload'), undefined);
+  assert.equal(review.querySelector('input[type=file]').files.length, 0);
+  assert.equal(draft.value, 'Keep this draft through upload recovery');
 });
 
 test('approval refuses a superseded UUID and checks a lost approval receipt without repeating the write', async t => {

@@ -62,10 +62,11 @@ export function useWorkspaceRoute() {
 
   function navigate(next: WorkspaceRoute, { discardConfirmed = false } = {}) {
     const from = current.current;
-    if (workspaceHref(next) === workspaceHref(from)) return;
-    if (!discardConfirmed && (next.workspace !== from.workspace || next.board !== from.board) && !confirmDiscardEdits()) return;
+    if (workspaceHref(next) === workspaceHref(from)) return false;
+    if (!discardConfirmed && (next.workspace !== from.workspace || next.board !== from.board) && !confirmDiscardEdits()) return false;
     history.pushState({ review: Boolean(next.handoff) }, '', workspaceHref(next));
     apply(next);
+    return true;
   }
 
   function closeReview() {
