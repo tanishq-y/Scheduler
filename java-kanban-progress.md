@@ -422,3 +422,15 @@ On 27 December 2026, the three fixes passed in the in-app Chromium browser again
 | Notification keyboard navigation | Enter on **Open board** focused the **Engineering** heading. Tab reached **Refresh board**. Browser Back returned focus to the original **Open board** action. |
 
 [Repeat the Iris Relay checks](java-kanban-release-runbook.md#verify-iris-relay-upload-recovery-and-keyboard-navigation)
+
+### Live verification
+
+On 27 December 2026 UTC, GitHub merged Iris Relay V4 into `main` at `ad68f7e`. The canonical Vercel site and Railway both served `index-CGhGRWtq.js`. The Vercel asset matched the locally verified build byte for byte. GitHub CI passed, Railway readiness returned `200 UP`, and the signed-out Vercel API returned `401 SIGN_IN_REQUIRED`. [Merge](https://github.com/tanishq-y/Scheduler/pull/1) · [GitHub CI](https://github.com/tanishq-y/Scheduler/actions/runs/52153726765/job/161270417806) · [Vercel deployment](https://vercel.com/personal-3d59/scheduler-vv2f/3eANxvDjDgn8Q7LpUmLnZTEGRjwR) · [Railway deployment](https://railway.com/project/08a4ced3-2caf-44f2-a29d-9884a9bae74a/service/39765d35-b6e1-4341-8a7d-5b3ee404cae3?id=e13c79bb-b317-46bb-b8c7-baf494f1ca7d&environmentId=b4e424d4-c6c3-4363-b685-857cfa6ccf1e)
+
+| Check | Live browser result |
+| --- | --- |
+| Upload recovery | Railway saved the synthetic 80-byte PNG with HTTP 201. A loopback test proxy dropped the receipt and delayed the attachment check for that browser session. Retry stayed disabled until the check finished. The list showed one file, the old selection cleared, and the evidence summary stayed intact. The browser download matched the original bytes. |
+| Review keyboard navigation | Enter on the blocked card's **Open handoff review** action focused the review heading. Tab reached **Back**, then **Refresh handoff**. Activating **Back** restored focus to the card's review action. |
+| Notification keyboard navigation | Enter on **Open board** focused the **Engineering** heading. Tab reached **Refresh board**, and browser Back restored focus to the original notification action. |
+
+The authenticated Chromium checks used the published frontend and production API through a temporary loopback proxy with synthetic requester and coordinator accounts. [Live Scheduler](https://scheduler-vv2f.vercel.app/)
