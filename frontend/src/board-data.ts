@@ -37,3 +37,8 @@ export type Activity = { id: string; actor: string; summary: string; createdAt: 
 export function priorityText(priority: Priority) {
   return priority.charAt(0) + priority.slice(1).toLowerCase();
 }
+
+export function blockerText(count: number) {
+  return count + (count === 1 ? ' required handoff' : ' required handoffs')
+    + ' must clear before moving to In progress or Done.';
+}

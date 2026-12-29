@@ -434,3 +434,102 @@ On 27 December 2026 UTC, GitHub merged Iris Relay V4 into `main` at `ad68f7e`. T
 | Notification keyboard navigation | Enter on **Open board** focused the **Engineering** heading. Tab reached **Refresh board**, and browser Back restored focus to the original notification action. |
 
 The authenticated Chromium checks used the published frontend and production API through a temporary loopback proxy with synthetic requester and coordinator accounts. [Live Scheduler](https://scheduler-vv2f.vercel.app/)
+
+## First UI and UX audit fixes
+
+On 28 December 2026, **Add card** gained the same discard confirmation as selecting another card. Changes made while a create request is pending stay in the original editor. The evidence summary now uses the unsaved-edit guard when leaving review, and **Mark read** moves keyboard focus to its notification row before the button is replaced.
+
+All 29 frontend tests passed, along with type checking and the production build. The full Dockerfile built through Compose. The isolated `scheduler-iris-review` project served `index-BLAUuELf.js` and returned `UP` on the readiness endpoint. [Audit implementation tracker](docs/iris-relay-ui-ux-review.md#implementation-progress) · [Frontend regressions](frontend/tests/save-refresh.test.mjs)
+
+| Check | Chromium result against Docker Compose |
+| --- | --- |
+| Card creation | With an unsaved title in the open card, **Add card** prompted before creating. **Cancel** kept both typed values and created no card. Accepting the prompt created one synthetic card, opened its editor, and left the original card's saved title intact. The automated regression also covered edits made while creation was pending. |
+| Evidence summary | In-app **Back**, Escape, and browser Back each showed the discard prompt. Canceling the prompt kept the exact summary and staged PNG. Confirming browser Back returned to the inbox. Reopening showed a blank summary and the same staged file. Escape then closed the clean review without a prompt. |
+| Notification focus | Enter on **Mark read** moved focus to the same notification row and the unread count dropped from six to five. The next Tab reached that row's **Open handoff** action. The automated regression covered an older page as well. |
+
+## Remaining P1 audit fixes
+
+On 28 December 2026, the isolated Docker Compose project `scheduler-iris-review` served `index-B2iWDvtj.js` and returned `UP` on readiness. All browser changes used local synthetic data. All 19 backend tests passed. [Audit implementation tracker](docs/iris-relay-ui-ux-review.md#implementation-progress)
+
+| Check | Result |
+| --- | --- |
+| Unsaved drafts | Private card comments and shared messages survived refresh with their text intact. A pending board-member status change remained selected after refresh. The corresponding database integration test rejected a stale membership update with `STALE_MEMBERSHIP`. |
+| Handoff requirements and manual movement | The blocked card explained the restriction and focused **Handoff requirements** on request. In progress and Done were disabled while To do remained available. The searchable picker attached the eligible second handoff. Approving primary v2 cleared one gate and still blocked movement. Approving the second requirement cleared the remaining gate and left the card in To do until **Move card** moved it to In progress. The integration test also covered picker access and private titles in the replacement list. |
+| Concurrent decisions | The primary review named Ravi for the deadline decision and Asha for the evidence decision. It showed the agreed date, pending proposal, and the current `p1-primary-v2.png` together. Approval was for v2. |
+| Administrative actions | Settings showed **Board administration · Engineering** and **Members on Engineering**. Archive, owner transfer, suspension, demotion, and reassignment now name the target and effect before submission. A follow-up browser pass completed ownership transfer and participant reassignment. [Admin verification](#ownership-transfer-and-participant-reassignment) |
+
+## P2 focus and progress feedback
+
+The same Compose stack served `index-BSmB4AzK.js` for the upload recovery checks and `index-CCZTiZLA.js` for the final board-focus check. Both used a local frontend overlay on the verified application image. Frontend type checking, the production build, and all 29 frontend tests passed on the final changes. [Frontend regressions](frontend/tests/save-refresh.test.mjs)
+
+| Check | Chromium result |
+| --- | --- |
+| Interrupted upload | When the first upload never reached storage, **Check uploaded files** enabled and focused **Retry upload**. The selected PNG and evidence summary remained intact. |
+| Lost upload receipt | After the retry reached storage and its receipt was replaced, checking focused the matching-upload result. The list contained exactly one copy of the PNG, the old file selection cleared, and the evidence summary remained intact. |
+| Notifications and board focus | Enter on **Mark read** kept focus on the affected row as the unread count fell from ten to nine. **Open board** focused the **Engineering** heading after the board finished loading. The next Tab reached **Refresh board**, and browser Back restored focus to **Open board**. An automated regression held back the new board response to test the focus change from the **Boards** heading. |
+| Review and refresh | Opening review focused the title. Tab reached **Back**, then **Refresh handoff**. Back restored focus to the originating inbox action. **Refresh** showed **Checking for updates…** while retaining focus. The delayed attachment-check regression also verified in-progress feedback. |
+
+The board results and card navigation work was verified in the [P2 board and card layout pass](#p2-board-and-card-layout).
+
+## Ownership transfer and participant reassignment
+
+On 28 December 2026, Chromium ran both workflows on the local Compose stack with synthetic accounts and application asset `index-CBN5UFo3.js`. Both forms show the confirmation in the page, focus its text, and return to the original action when canceled.
+
+| Check | Result |
+| --- | --- |
+| Ownership transfer | The confirmation named Release Pilot and Dev and explained that Nila would become Admin. Cancel kept the successor selected. Confirm showed Dev as Owner and Nila as Admin, and the former owner lost the transfer control. Fresh sessions independently returned the matching roles. The original test-workspace roles were restored after verification. |
+| Participant reassignment | The confirmation named the handoff, Engineering, the requester role, and both accounts. Cancel kept Asha as requester. Confirm showed Nila as requester and redacted the shared title from Asha's board-admin list. Fresh sessions verified Nila could open the shared review, Asha received `404`, Ravi remained the fulfiller, and the reassignment was recorded in shared history. |
+
+## P2 board and card layout
+
+On 28 December 2026, the full Dockerfile built through Compose. The isolated `scheduler-iris-review` stack served `index-DA_pfi7P.js` and returned `UP` on readiness. Frontend type checking, the production build, and all 31 frontend tests passed. [Audit tracker](docs/iris-relay-ui-ux-review.md#implementation-progress)
+
+| Check | Chromium result |
+| --- | --- |
+| Board filters and reset | A search combined with status and a due date returned zero cards and announced **No cards match your filters.** **Clear filters** restored the board, reset all five inputs, and returned focus to Search titles. A search for the disposable release card announced **1 matching card**. A regression test held a filtered response until after reset and checked that it could not replace the restored results. |
+| Desktop keyboard and move | Enter on the blocked card focused its title. The three header controls moved focus to **Move card**, **Handoff requirements**, and **Card activity**. In progress and Done stayed disabled for the blocked card. A cleared test card moved to Done through the new layout and was returned to In progress. **Close card** restored focus to the card's board entry. |
+| Phone-width layout | At a 390 × 844 Chromium viewport, the board and card fit without horizontal scrolling. The three header controls were each 44 pixels high, wrapped as needed, and focused their sections when clicked. The browser viewport was restored after the check. |
+
+## P2 action hierarchy
+
+Verified on 29 December 2026 in Chromium against the isolated `scheduler-iris-review` Compose stack. The full Docker image built, served `index-BEts4Fvc.js`, and reported `UP` on readiness. Frontend type checking and all 32 frontend tests passed. [Audit tracker](docs/iris-relay-ui-ux-review.md#implementation-progress)
+
+| Check | Browser result |
+| --- | --- |
+| Notifications | **Open handoff** used the filled primary style and **Mark read** used the outlined secondary style. Marking a row read reduced the unread count from 11 to 10 and kept focus on that row. The next Tab reached **Open handoff**, which opened the correct review. At 390 pixels the actions fit without horizontal scrolling. |
+| Invitations | **Email a board invitation** was prominent and **Grant access directly** had a separate disclosure and outlined action. A rejected board invitation retained the typed address and displayed the server error beside the form. In workspace invitations, choosing a board showed its role field and clearing the selection hid it. The synthetic invitation arrived in the local Mailpit inbox. Its acceptance screen emphasized **Accept invitation** and **Sign in** in their respective forms, with the account switch as a secondary action. |
+| Editors and access settings | **Save card** activated after an edit. **Discard edits** and **Reload card** were secondary, and archive used a separate destructive treatment. The archive confirmation named the card, board, and unsaved edits. Cancel preserved the draft and returned focus. Saving showed **Card saved.** and the disposable card was restored afterward. A pending suspension named the member, board, and access change, and cancel returned focus to that row's save action. |
+| Archive and long filenames | The named column confirmation appeared before submission. The server rejected archiving a column with active cards, and the column stayed visible. At 320 pixels, a staged file with a 163-character name and its confirmation fit without horizontal scrolling. The remove and confirmation buttons were 44 pixels tall, and cancel kept the file and returned focus. |
+
+## Visual refinements
+
+On 29 December 2026, the full image built through Compose. A local frontend overlay on that image served the final toolbar correction as `index-RvEpcQqS.js` and `index-PSdsDW6Z.css`. The isolated stack returned `UP`, frontend type checking and the production build passed, and all 32 frontend tests passed. [Audit tracker](docs/iris-relay-ui-ux-review.md#implementation-progress)
+
+| Check | Chromium result |
+| --- | --- |
+| Typography and sign-in | At 1280 pixels, the board used 40-pixel workspace titles, 28-pixel board titles, 18-pixel section headings, 16-pixel card titles and form controls, and 14-pixel metadata. The measured weights were 400 and 700. Card and notification dates used tabular numerals. The artwork caption was readable in the rendered 1280-pixel and 390-pixel crops. |
+| Review spacing and keyboard focus | The current v2 evidence occupied the wider desktop column with no nested revision border. Revision history and the labeled approval path used lighter separators. The agreed date and pending proposal remained distinct, both file revisions were reachable, and Tab reached **Back** and **Refresh handoff** with visible focus. |
+| Phone width and short review | A 155-character filename wrapped in the single-column review at 390 pixels. Resizing after opening history had clipped **Back**. Restricting scrolling to the review body and actions kept the header and footer visible on the final build. At 320 × 420, the reason field, **Cancel**, and **Send change request** were reachable by keyboard, with no horizontal overflow. The test reason was cleared before leaving the review. |
+| Touch targets | **Back**, **Refresh handoff**, the earlier-revisions disclosure, a card-label checkbox and its label, the settings board selector, and notification actions each measured at least 44 pixels high for their interactive area. Clicking the card label toggled the checkbox and returned it to its original value without saving. |
+
+The short-height check used a simulated browser viewport. Physical touch, the native on-screen keyboard, and spoken screen-reader output remain part of the separate device and accessibility checks.
+
+## Second UI and UX audit
+
+On 29 December 2026, five specialists and a senior product manager reviewed the current Iris Relay candidate. Chromium checks used synthetic records in the isolated `scheduler-iris-review` Docker Compose stack. Readiness reported `UP`, frontend type checking passed, and all 32 frontend tests passed. [Second audit report](docs/iris-relay-second-audit.md)
+
+The browser reproduced a v2 approval hidden in **Waiting**, an approval prompt that omitted the effect on a pending deadline proposal, unsent text lost when closing the new handoff form, and evidence submission enabled before a selected file was uploaded. It also reproduced Escape closing the whole review during a file-removal confirmation, focus loss in account recovery, and the **Notifications** label wrapping to five lines near 402 pixels.
+
+The audit also identified two risks for runtime verification. Publication could lose the selected card or use a changed route, and archiving a board could strand open handoffs. The senior product recommendation was to clear all six P1 acceptance checks before wider rollout for real approvals. [P1 acceptance checks](docs/iris-relay-second-audit.md#p1-fixes-before-wider-rollout)
+
+### Second audit P1 fixes
+
+All six P1 issues were fixed and verified on 29 December 2026 in Chrome against the isolated `scheduler-iris-review` Docker Compose stack. The rebuilt image served `index-D-47YYjN.js` and readiness returned `UP`. Frontend type checking and all 32 frontend tests passed. All 19 backend tests passed in separate disposable containers. [Verification results](docs/iris-relay-second-audit.md#p1-verification-in-docker-compose)
+
+The checks covered the exact evidence bundle and lost receipts, a failed board read and changed publication route, simultaneous inbox actions, stale approval and its proposal history, same-tab draft recovery, and a handoff opened after archive confirmation. The shared review retained v1 and one downloadable v2. The requester moved the card manually after approval. The hosted app and first-time viewer sessions are outside this local verification.
+
+### Second audit P2 fixes
+
+Verified in Chrome on 29 December 2026 against the isolated `scheduler-iris-review` Docker Compose stack. The rebuild served `index-ufG5H2O2.js` and `index-B7eBK818.css`, and readiness returned `UP`. Frontend type checking, all 32 frontend tests, and all 19 backend tests passed. [P2 verification results](docs/iris-relay-second-audit.md#p2-verification-in-docker-compose)
+
+The checks covered invitation account switching and grants, mobile and tablet reflow from 320 to 1025 pixels, private requirements and their explicit resolutions, nested confirmation focus, evidence revision history, lost or offline message recovery, notification destinations and focus, admin eligibility, and a successful maintenance write followed by a failed refresh. Mobile taps, reduced motion, and the layout equivalent of 200% zoom were tested in Chrome. Physical device and spoken screen-reader checks remain separate.

@@ -123,12 +123,35 @@ class BoardWorkflow {
     void archiveBoard(UUID actor, UUID board, Version input) {
         BoardAccess access = lockBoard(actor, board, true);
         requireVersion(board(board).version(), input.expectedVersion());
+        long open = openHandoffCount(board);
+        if (open > 0) throw conflict("BOARD_HAS_OPEN_HANDOFFS", archiveHandoffsMessage(open));
         outbox.boardRemoved(actor, board);
         archive(Order.BOARDS, board);
         place(Order.BOARDS, access.workspaceId(), order(Order.BOARDS, access.workspaceId()));
         activity(actor, board, null, "BOARD_ARCHIVED", "Archived the board");
         outbox.workspaceAdmins(actor, access.workspaceId(), "BOARD_DIRECTORY_CHANGED");
     }
+
+    @Transactional(readOnly = true)
+    ArchiveImpact archiveImpact(UUID actor, UUID board) {
+        policy.boardAdmin(actor, board);
+        long open = openHandoffCount(board);
+        return new ArchiveImpact(open, open > 0 ? archiveHandoffsMessage(open) : null);
+    }
+
+    private long openHandoffCount(UUID board) {
+        return jdbc.sql("""
+                SELECT count(*) FROM handoffs WHERE (source_board_id = :board OR target_board_id = :board)
+                    AND status IN ('AWAITING_AGREEMENT', 'IN_PROGRESS', 'IN_REVIEW')
+                """).param("board", board).query(Long.class).single();
+    }
+
+    private String archiveHandoffsMessage(long open) {
+        return open + (open == 1 ? " open handoff uses" : " open handoffs use") + " this board. "
+                + "Ask the participants to complete the handoffs or have the requesters cancel them before archiving.";
+    }
+
+    record ArchiveImpact(long openHandoffs, String message) {}
 
     @Transactional
     Column addColumn(UUID actor, UUID board, ColumnInput input) {

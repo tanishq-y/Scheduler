@@ -57,8 +57,8 @@ class EvidenceController {
     @PostMapping(path = "/handoffs/{handoff}/evidence/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     FileSummary stageEvidence(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID handoff,
-            @RequestParam("file") MultipartFile file) {
-        return files.uploadEvidence(actor.id(), handoff, file);
+            @RequestParam("file") MultipartFile file, @RequestParam(required = false) UUID uploadId) {
+        return files.uploadEvidence(actor.id(), handoff, file, uploadId);
     }
 
     @GetMapping("/handoffs/{handoff}/evidence/attachments")

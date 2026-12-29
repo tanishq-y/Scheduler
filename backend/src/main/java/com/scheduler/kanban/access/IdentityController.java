@@ -38,7 +38,7 @@ class IdentityController {
 
     @GetMapping("/session")
     SessionView session(@AuthenticationPrincipal AccountPrincipal actor) {
-        return new SessionView(actor.getUsername());
+        return new SessionView(actor.getUsername(), actor.id());
     }
 
     @PostMapping("/invitations/accept")
@@ -64,7 +64,7 @@ class IdentityController {
     }
 
     record CsrfView(String headerName, String token) {}
-    record SessionView(String email) {}
+    record SessionView(String email, java.util.UUID userId) {}
     record AcceptInvitation(@NotBlank @Pattern(regexp = LINK_TOKEN) String token, @Size(max = 72) String password) {}
     record ResetRequest(@NotBlank @Email @Size(max = 254) String email) {}
     record ResetConfirmation(@NotBlank @Pattern(regexp = LINK_TOKEN) String token,

@@ -2,6 +2,10 @@ package com.scheduler.kanban.handoff;
 
 import static com.scheduler.kanban.api.ApiProblem.conflict;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -15,6 +19,14 @@ class HandoffCommands {
 
     HandoffCommands(JdbcClient jdbc) {
         this.jdbc = jdbc;
+    }
+
+    static String fingerprint(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
     }
 
     Optional<UUID> replay(Row handoff, UUID actor, String operation, UUID key, String fingerprint) {

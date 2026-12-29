@@ -1,10 +1,10 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, errorMessage, get, send, type Session } from './api';
 import { Directory } from './directory';
 import { AcceptInvite, RequestReset, ResetPassword, SignIn } from './identity';
 import { LiveUpdates } from './live-updates';
-import { confirmDiscardEdits } from './versioned-edit';
+import { confirmDiscardEdits, RetainedEdits } from './versioned-edit';
 import './styles.css';
 import relayHero from './assets/relay-hero.webp';
 import relayMark from './assets/scheduler-mark.svg';
@@ -24,19 +24,32 @@ function App() {
   const [page, setPage] = useState<Page>(linkView === 'invite' || linkView === 'reset' ? linkView : 'home');
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
-  const expireSession = useCallback(() => setSession(null), []);
+  const [expired, setExpired] = useState(false);
+  const authHeading = useRef<HTMLHeadingElement>(null);
+  const edits = useRef<{ userId: string; values: Map<string, unknown> } | undefined>(undefined);
+  const expireSession = useCallback(() => { setExpired(true); setSession(null); }, []);
+
+  const acceptSession = useCallback((current: Session) => {
+    if (edits.current?.userId !== current.userId) {
+      edits.current = { userId: current.userId, values: new Map() };
+    }
+    setExpired(false);
+    setSession(current);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     get<Session>('/session').then((current) => {
-      if (!cancelled) setSession(current);
+      if (!cancelled) acceptSession(current);
     }).catch((error: unknown) => {
       if (cancelled) return;
       if (!(error instanceof ApiError && error.status === 401)) setFailure(errorMessage(error));
       setSession(null);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [acceptSession]);
+
+  useLayoutEffect(() => { authHeading.current?.focus(); }, [page, session?.userId, session === undefined]);
 
   function finishLink(message: string) {
     history.replaceState(null, '', url.pathname);
@@ -49,6 +62,7 @@ function App() {
     setFailure('');
     try {
       await send('/session/logout');
+      edits.current = undefined;
       setSession(null);
     } catch (error) {
       setFailure(errorMessage(error));
@@ -65,17 +79,18 @@ function App() {
       <div className={workspace ? 'workspace-main' : 'auth-form'}>
       {notice && <p className="success" role="status">{notice}</p>}
       {failure && <p className="error" role="alert">{failure}</p>}
+      {expired && <p role="alert">Your session expired. Sign in again to recover unsent handoff text in this tab.</p>}
       {session === undefined ? <p role="status">Checking your session…</p>
-        : page === 'invite' ? <><h1>Accept invitation</h1><AcceptInvite token={token} session={session}
-            onSignedIn={setSession} onAccepted={() => finishLink('Invitation accepted.')} /></>
-        : page === 'reset' ? <><h1>Choose a new password</h1><ResetPassword token={token} onReset={() => {
+        : page === 'invite' ? <><h1 ref={authHeading} tabIndex={-1}>Accept invitation</h1><AcceptInvite token={token} session={session}
+            onSignedIn={acceptSession} onSwitchAccount={signOut} onAccepted={() => finishLink('Invitation accepted.')} /></>
+        : page === 'reset' ? <><h1 ref={authHeading} tabIndex={-1}>Choose a new password</h1><ResetPassword token={token} onReset={() => {
             setSession(null);
             finishLink('Password updated. Sign in with your new password.');
           }} /><button className="text-button" onClick={() => setPage('forgot')}>Request a new link</button></>
-        : page === 'forgot' ? <><h1>Reset your password</h1><RequestReset />
+        : page === 'forgot' ? <><h1 ref={authHeading} tabIndex={-1}>Reset your password</h1><RequestReset />
             <button className="text-button" onClick={() => setPage('home')}>Back to sign in</button></>
-        : session ? <LiveUpdates onExpired={expireSession}><Directory account={session.email} /></LiveUpdates>
-        : <><p className="eyebrow">YOUR PRIVATE WORKSPACE</p><h1>Keep work moving, with clarity.</h1><p className="auth-intro">Sign in to see your boards, handoffs and evidence reviews.</p><SignIn onSignedIn={setSession} />
+        : session ? <RetainedEdits.Provider value={edits.current?.values}><LiveUpdates onExpired={expireSession}><Directory account={session.email} /></LiveUpdates></RetainedEdits.Provider>
+        : <><p className="eyebrow">YOUR PRIVATE WORKSPACE</p><h1 ref={authHeading} tabIndex={-1}>Keep work moving, with clarity.</h1><p className="auth-intro">Sign in to see your boards, handoffs and evidence reviews.</p><SignIn onSignedIn={acceptSession} />
             <button className="text-button" onClick={() => setPage('forgot')}>Forgot your password?</button></>}
       </div>
       {!workspace && <aside className="auth-art" aria-label="About Scheduler">

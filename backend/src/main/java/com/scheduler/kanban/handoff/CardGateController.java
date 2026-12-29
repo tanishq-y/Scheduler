@@ -1,5 +1,6 @@
 package com.scheduler.kanban.handoff;
 
+import java.util.List;
 import java.util.UUID;
 
 import com.scheduler.kanban.access.AccountPrincipal;
@@ -23,6 +24,12 @@ class CardGateController {
     @GetMapping
     CardGates.GateList list(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID card) {
         return gates.list(actor.id(), card);
+    }
+
+    @GetMapping("/candidates")
+    List<CardGates.Candidate> candidates(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID card,
+            @RequestParam(required = false) UUID replacing) {
+        return gates.candidates(actor.id(), card, replacing);
     }
 
     @PostMapping

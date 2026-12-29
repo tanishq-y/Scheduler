@@ -84,6 +84,9 @@ class HandoffWorkflow {
         String original = id + "/" + input.expectedVersion();
         String fingerprint = input.cardId() == null && attachments.isEmpty()
                 ? original : original + "/" + input.cardId() + "/" + attachments;
+        if (input.expectedRouteVersion() != null || input.standalone() != null) {
+            fingerprint += "/route/" + input.expectedRouteVersion() + "/standalone/" + input.standalone();
+        }
         var previous = commands.replay(handoff, actor, "HANDOFF_PUBLISH", key, fingerprint);
         if (previous.isPresent()) return new Published(previous.get());
         if (handoff.status() != Status.DRAFT) {
@@ -91,11 +94,16 @@ class HandoffWorkflow {
         }
         access.version(handoff, input.expectedVersion());
         RouteAdmin route = routes.sourceRoute(handoff.sourceBoardId(), handoff.routeId());
-        if (!route.enabled()) throw conflict("ROUTE_UNAVAILABLE", "The handoff route is disabled.");
-        if (route.coordinatorId().equals(actor) || !routes.eligible(route.targetBoardId(), route.coordinatorId())) {
-            throw conflict("INELIGIBLE_COORDINATOR", "Ask a workspace admin to choose an eligible receiving coordinator.");
-        }
         Draft draft = views.draft(actor, id);
+        if (!draft.routeReady()) {
+            throw conflict("ROUTE_UNAVAILABLE", "This route is unavailable. Ask a workspace admin to repair it, then review the preview again.");
+        }
+        if (input.expectedRouteVersion() == null || route.version() != input.expectedRouteVersion()) {
+            throw conflict("ROUTE_CHANGED", "The route changed. Review the updated route before publishing.");
+        }
+        if ((input.cardId() == null) != Boolean.TRUE.equals(input.standalone())) {
+            throw invalid("CARD_REQUIREMENT_UNCONFIRMED", "Choose a card requirement or explicitly publish without one.");
+        }
         files.pinBrief(id, actor, attachments);
         if (input.cardId() != null) gates.attachOnPublish(actor, input.cardId(), handoff);
         addParticipant(handoff, Side.FULFILLER, route.coordinatorId());
@@ -170,15 +178,19 @@ class HandoffWorkflow {
         outbox.gatedCards(actor, id);
     }
 
-    void message(UUID actor, UUID id, MessageInput input) {
+    void message(UUID actor, UUID id, UUID key, MessageInput input) {
         Row handoff = access.lock(id);
         access.sharedSide(actor, handoff);
+        String body = input.body().strip();
+        String fingerprint = key == null ? null : HandoffCommands.fingerprint(id + "/" + body);
+        if (key != null && commands.replay(handoff, actor, "HANDOFF_MESSAGE", key, fingerprint).isPresent()) return;
         access.requireOpen(handoff);
         UUID message = UUID.randomUUID();
         jdbc.sql("INSERT INTO handoff_messages (id, handoff_id, actor_id, body) VALUES (:id, :handoff, :actor, :body)")
-                .param("id", message).param("handoff", id).param("actor", actor).param("body", input.body().strip()).update();
+                .param("id", message).param("handoff", id).param("actor", actor).param("body", body).update();
         jdbc.sql("UPDATE handoffs SET updated_at = clock_timestamp() WHERE id = :id").param("id", id).update();
         outbox.handoff(actor, id, message, "MESSAGE_POSTED", null);
+        if (key != null) commands.record(handoff, actor, "HANDOFF_MESSAGE", key, fingerprint, message);
     }
 
     void reassign(UUID actor, UUID board, UUID id, Reassignment input) {

@@ -132,8 +132,9 @@ class HandoffController {
 
     @PostMapping("/handoffs/{handoff}/messages")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void message(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID handoff, @Valid @RequestBody MessageInput body) {
-        workflow.message(actor.id(), handoff, body);
+    void message(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID handoff,
+            @RequestHeader(value = "Idempotency-Key", required = false) UUID key, @Valid @RequestBody MessageInput body) {
+        workflow.message(actor.id(), handoff, key, body);
     }
 
     @PostMapping("/handoffs/{handoff}/cancel")

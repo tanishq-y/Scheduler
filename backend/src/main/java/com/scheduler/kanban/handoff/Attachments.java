@@ -72,17 +72,25 @@ class Attachments {
     FileSummary uploadCard(UUID actor, UUID card, MultipartFile file) {
         policy.boardWriter(actor, policy.cardBoard(card));
         var upload = validate(file);
-        FileRow row = reserve(actor, Kind.CARD, card, null, upload.summary(), upload.checksum());
+        FileRow row = reserve(UUID.randomUUID(), actor, Kind.CARD, card, null, upload.summary(), upload.checksum());
         objects.put(row.objectKey(), row.contentType(), upload.bytes());
         return finish(row);
     }
 
-    FileSummary uploadEvidence(UUID actor, UUID handoff, MultipartFile file) {
+    FileSummary uploadEvidence(UUID actor, UUID handoff, MultipartFile file, UUID uploadId) {
         requireEvidenceWriter(actor, access.find(handoff));
         var upload = validate(file);
-        FileRow row = reserve(actor, Kind.EVIDENCE, null, handoff, upload.summary(), upload.checksum());
-        objects.put(row.objectKey(), row.contentType(), upload.bytes());
-        return finish(row);
+        FileRow row = reserve(uploadId == null ? UUID.randomUUID() : uploadId, actor, Kind.EVIDENCE, null, handoff,
+                upload.summary(), upload.checksum());
+        if (row.state() == State.STAGED) return row.summary();
+        try {
+            objects.put(row.objectKey(), row.contentType(), upload.bytes());
+            return finish(row);
+        } catch (RuntimeException failure) {
+            jdbc.sql("UPDATE files SET state = 'DELETING', expires_at = clock_timestamp() WHERE id = :id AND state = 'UPLOADING'")
+                    .param("id", row.id()).update();
+            throw failure;
+        }
     }
 
     FileSummary copyToBrief(UUID actor, UUID handoff, UUID source) {
@@ -95,7 +103,7 @@ class Attachments {
             policy.board(actor, draft.sourceBoardId());
             return file;
         });
-        FileRow copy = reserve(actor, Kind.BRIEF, null, handoff, original.summary(), original.checksum());
+        FileRow copy = reserve(UUID.randomUUID(), actor, Kind.BRIEF, null, handoff, original.summary(), original.checksum());
         objects.put(copy.objectKey(), copy.contentType(), objects.get(original.objectKey()));
         return finish(copy);
     }
@@ -150,13 +158,23 @@ class Attachments {
     }
 
     void pinEvidence(UUID handoff, UUID actor, UUID delivery, List<UUID> ids) {
+        var pending = jdbc.sql("""
+                SELECT id, state FROM files WHERE handoff_id = :handoff AND uploader_id = :actor AND kind = 'EVIDENCE'
+                    AND state IN ('STAGED', 'UPLOADING') AND expires_at > clock_timestamp() ORDER BY id
+                """).param("handoff", handoff).param("actor", actor).query(StagedFile.class).list();
+        if (pending.stream().anyMatch(file -> file.state() == State.UPLOADING)) {
+            throw conflict("EVIDENCE_UPLOAD_IN_PROGRESS", "An evidence upload is still in progress. Check the staged files and try again.");
+        }
+        if (!pending.stream().map(StagedFile::id).toList().equals(ids)) {
+            throw conflict("EVIDENCE_FILES_CHANGED", "The staged files changed. Review the exact attachment list and submit again.");
+        }
         if (ids.isEmpty()) return;
         int attached = jdbc.sql("""
                 UPDATE files SET state = 'ATTACHED', delivery_id = :delivery
                 WHERE id IN (:ids) AND handoff_id = :handoff AND uploader_id = :actor
                     AND kind = 'EVIDENCE' AND state = 'STAGED' AND expires_at > clock_timestamp()
                 """).param("ids", ids).param("handoff", handoff).param("actor", actor).param("delivery", delivery).update();
-        if (attached != ids.size()) throw invalid("FILE_UNAVAILABLE", "Choose distinct, ready files staged for this handoff.");
+        if (attached != ids.size()) throw conflict("EVIDENCE_FILES_CHANGED", "A staged file expired. Review the attachment list before submitting again.");
     }
 
     void discard(UUID actor, UUID handoff, UUID file) {
@@ -212,19 +230,30 @@ class Attachments {
         }
     }
 
-    private FileRow reserve(UUID actor, Kind kind, UUID card, UUID handoff, FileSummary file, String checksum) {
-        UUID id = UUID.randomUUID();
+    private FileRow reserve(UUID id, UUID actor, Kind kind, UUID card, UUID handoff, FileSummary file, String checksum) {
         String key = kind.name().toLowerCase(Locale.ROOT) + "/" + (card == null ? handoff : card) + "/" + id;
         return write.execute(tx -> {
             authorizeUpload(actor, kind, card, handoff);
-            jdbc.sql("""
+            int inserted = jdbc.sql("""
                     INSERT INTO files (id, object_key, uploader_id, filename, content_type, byte_size, checksum,
-                        kind, state, card_id, handoff_id)
-                    VALUES (:id, :key, :actor, :filename, :type, :size, :checksum, :kind, 'UPLOADING', :card, :handoff)
+                        kind, state, card_id, handoff_id, expires_at)
+                    VALUES (:id, :key, :actor, :filename, :type, :size, :checksum, :kind, 'UPLOADING', :card, :handoff,
+                        clock_timestamp() + CASE WHEN :kind = 'EVIDENCE' THEN interval '10 minutes' ELSE interval '24 hours' END)
+                    ON CONFLICT (id) DO NOTHING
                     """).param("id", id).param("key", key).param("actor", actor).param("filename", file.filename())
                     .param("type", file.contentType()).param("size", file.byteSize()).param("checksum", checksum)
                     .param("kind", kind.name()).param("card", card).param("handoff", handoff).update();
-            return find(id);
+            FileRow row = find(id);
+            if (inserted == 1) return row;
+            if (kind != Kind.EVIDENCE || row.kind() != kind || !actor.equals(row.uploaderId())
+                    || !handoff.equals(row.handoffId()) || !checksum.equals(row.checksum()) || !file.filename().equals(row.filename())) {
+                throw conflict("UPLOAD_ID_USED", "Start a new upload for this file.");
+            }
+            if (row.live() && row.state() == State.STAGED) return row;
+            if (row.live() && row.state() == State.UPLOADING) {
+                throw conflict("EVIDENCE_UPLOAD_IN_PROGRESS", "This file is still uploading. Check again before retrying.");
+            }
+            throw conflict("UPLOAD_EXPIRED", "Start a new upload for this file.");
         });
     }
 
@@ -240,7 +269,8 @@ class Attachments {
                 if (staged >= MAX_BUNDLE) throw invalid("FILE_LIMIT", "Choose at most five files for this bundle.");
             }
             int changed = jdbc.sql("""
-                    UPDATE files SET state = :state WHERE id = :id AND state = 'UPLOADING' AND expires_at > clock_timestamp()
+                    UPDATE files SET state = :state, expires_at = clock_timestamp() + interval '24 hours'
+                    WHERE id = :id AND state = 'UPLOADING' AND expires_at > clock_timestamp()
                     """).param("state", file.kind() == Kind.CARD ? "ATTACHED" : "STAGED").param("id", file.id()).update();
             if (changed != 1) throw conflict("UPLOAD_EXPIRED", "Upload this file again.");
             if (file.kind() == Kind.BRIEF) touchDraft(file.handoffId());
@@ -335,6 +365,7 @@ class Attachments {
     record Download(FileSummary file, byte[] bytes) {}
     private record Upload(FileSummary summary, String checksum, byte[] bytes) {}
     private record Cleanup(UUID id, String objectKey) {}
+    private record StagedFile(UUID id, State state) {}
     private record FileRow(UUID id, String objectKey, UUID uploaderId, String filename, String contentType, long byteSize,
             String checksum, Kind kind, State state, UUID cardId, UUID handoffId, boolean live) {
         FileSummary summary() { return new FileSummary(id, filename, contentType, byteSize); }

@@ -8,13 +8,15 @@ export function useData<T>(path: string | null, version: number, scope: LiveScop
 
 export function useRefreshableData<T>(path: string | null, version: number, scope: LiveScope = 'state', keepOnRefreshError = false) {
   const live = useLiveVersion(scope);
-  const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
+  const [result, setResult] = useState<{ path: string; data?: T; error?: string; failure?: unknown }>();
+  const [loadingPath, setLoadingPath] = useState<string>();
   const request = useRef<AbortController | null>(null);
   const reload = useCallback(async () => {
     if (!path) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    setLoadingPath(path);
     try {
       const data = await get<T>(path, controller.signal);
       if (controller.signal.aborted) return;
@@ -26,8 +28,11 @@ export function useRefreshableData<T>(path: string | null, version: number, scop
         path,
         data: keepOnRefreshError && !accessLost(error) && previous?.path === path ? previous.data : undefined,
         error: errorMessage(error),
+        failure: error,
       }));
       throw error;
+    } finally {
+      if (!controller.signal.aborted) setLoadingPath(undefined);
     }
   }, [path, keepOnRefreshError]);
 
@@ -36,5 +41,5 @@ export function useRefreshableData<T>(path: string | null, version: number, scop
     return () => request.current?.abort();
   }, [reload, version, live]);
 
-  return { result: result?.path === path ? result : undefined, reload };
+  return { result: result?.path === path ? result : undefined, loading: loadingPath === path, reload };
 }

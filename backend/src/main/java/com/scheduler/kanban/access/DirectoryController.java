@@ -63,7 +63,8 @@ class DirectoryController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void changeWorkspaceMember(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID workspace,
             @PathVariable UUID member, @Valid @RequestBody WorkspaceChange request) {
-        directory.changeWorkspaceMember(actor.id(), workspace, member, request.role(), request.status());
+        directory.changeWorkspaceMember(actor.id(), workspace, member, request.role(), request.status(),
+                request.expectedRole(), request.expectedStatus());
     }
 
     @PostMapping("/workspaces/{workspace}/ownership-transfer")
@@ -103,14 +104,17 @@ class DirectoryController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void changeBoardMember(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID board,
             @PathVariable UUID member, @Valid @RequestBody BoardChange request) {
-        directory.changeBoardMember(actor.id(), board, member, request.role(), request.status());
+        directory.changeBoardMember(actor.id(), board, member, request.role(), request.status(),
+                request.expectedRole(), request.expectedStatus());
     }
 
     record CreateBoard(@NotBlank @Size(max = 120) String title) {}
-    record WorkspaceChange(@NotNull WorkspaceRole role, @NotNull MembershipStatus status) {}
+    record WorkspaceChange(@NotNull WorkspaceRole role, @NotNull MembershipStatus status,
+            WorkspaceRole expectedRole, MembershipStatus expectedStatus) {}
     record TransferOwnership(@NotNull UUID userId) {}
     record BoardGrant(@NotBlank @Email @Size(max = 254) String email, @NotNull BoardRole role) {}
-    record BoardChange(@NotNull BoardRole role, @NotNull MembershipStatus status) {}
+    record BoardChange(@NotNull BoardRole role, @NotNull MembershipStatus status,
+            BoardRole expectedRole, MembershipStatus expectedStatus) {}
     record InvitationRequest(@NotBlank @Email @Size(max = 254) String email,
             WorkspaceRole workspaceRole, UUID boardId, BoardRole boardRole) {}
 }

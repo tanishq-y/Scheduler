@@ -27,11 +27,15 @@ class NotificationInbox {
         List<Entry> entries = jdbc.sql("""
                 SELECT e.id, e.event_type, n.created_at, n.read_at,
                     COALESCE(e.workspace_id, b.workspace_id, h.workspace_id) AS workspace_id, e.board_id, e.handoff_id,
-                    COALESCE(b.title, h.title, w.name) AS title
+                    COALESCE(c.title, b.title, h.title, w.name) AS title, c.id AS card_id
                 FROM notifications n
                 JOIN outbox_audience_members a ON a.event_id = n.event_id AND a.recipient_id = n.recipient_id
                 JOIN outbox_events e ON e.id = n.event_id
                 LEFT JOIN boards b ON b.id = e.board_id
+                LEFT JOIN cards c ON c.board_id = e.board_id AND c.id = e.resource_id AND c.archived_at IS NULL
+                    AND b.archived_at IS NULL
+                    AND e.event_type IN ('CARD_CREATED', 'CARD_UPDATED', 'CARD_MOVED', 'CARD_REQUIREMENTS_CHANGED',
+                        'CARD_ATTACHMENT_ADDED', 'COMMENT_ADDED', 'GATE_ATTACHED', 'GATE_REPLACED', 'GATE_WAIVED')
                 LEFT JOIN handoffs h ON h.id = e.handoff_id
                 LEFT JOIN workspaces w ON w.id = e.workspace_id
                 WHERE n.recipient_id = :account
@@ -62,5 +66,5 @@ class NotificationInbox {
     record Inbox(List<Entry> items, Cursor next, long unreadCount) {}
     record Cursor(OffsetDateTime beforeAt, UUID beforeId) {}
     record Entry(UUID id, String eventType, OffsetDateTime createdAt, OffsetDateTime readAt,
-            UUID workspaceId, UUID boardId, UUID handoffId, String title) {}
+            UUID workspaceId, UUID boardId, UUID handoffId, String title, UUID cardId) {}
 }

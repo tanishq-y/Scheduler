@@ -44,9 +44,10 @@ final class HandoffModel {
             @NotNull OffsetDateTime deadline, @NotBlank @Size(max = 80) String timeZone,
             @NotNull @Size(max = 1000) String reason, @NotNull @PositiveOrZero Long expectedVersion) {}
     record Draft(UUID id, UUID routeId, String routeAlias, String title, String brief, OffsetDateTime deadline,
-            String timeZone, String reason, long version) {}
+            String timeZone, String reason, long version, long routeVersion, boolean routeReady) {}
     record Publish(@NotNull @PositiveOrZero Long expectedVersion, UUID cardId,
-            @Size(max = Attachments.MAX_BUNDLE) List<@NotNull UUID> attachmentIds) {}
+            @Size(max = Attachments.MAX_BUNDLE) List<@NotNull UUID> attachmentIds,
+            @PositiveOrZero Long expectedRouteVersion, Boolean standalone) {}
     record Published(UUID id) {}
     record DateInput(@NotNull OffsetDateTime deadline, @NotBlank @Size(max = 80) String timeZone,
             @NotNull @Size(max = 1000) String reason, @NotNull @PositiveOrZero Long expectedVersion) {}
@@ -60,8 +61,10 @@ final class HandoffModel {
     record Shared(UUID id, UUID workspaceId, String title, String brief, Status status, Side yourSide, Side nextSide, long version,
             List<Participant> participants, Proposal pending, Proposal committed, boolean canDecide) {}
     record InboxItem(UUID id, String title, Status status, Side yourSide, OffsetDateTime updatedAt, String nextActor,
-            OffsetDateTime agreedDeadline, String agreedTimeZone, OffsetDateTime proposedDeadline, String proposedTimeZone) {}
-    record Recovery(UUID id, Side side, Status status, UUID userId, String email, long version) {}
+            OffsetDateTime agreedDeadline, String agreedTimeZone, OffsetDateTime proposedDeadline, String proposedTimeZone,
+            String deadlineActor, String evidenceActor, boolean yourDeadlineAction, boolean yourEvidenceAction) {}
+    record Recovery(UUID id, Side side, Status status, UUID userId, String email, long version,
+            String sharedTitle, UUID otherCandidateId) {}
     record Event(UUID id, String actor, String action, String details, Integer proposalRevision, Integer deliveryRevision,
             OffsetDateTime deadline, String timeZone, String reason, OffsetDateTime createdAt) {}
     record Cursor(OffsetDateTime beforeAt, UUID beforeId) {}

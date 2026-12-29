@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { send } from './api';
+import { ApiError, send } from './api';
 import { ActionForm, field } from './forms';
 import { HandoffRecovery, HandoffRouteAdmin } from './handoff-admin';
 import { HandoffDrafts } from './handoff-drafts';
@@ -8,7 +8,7 @@ import { Kanban } from './kanban';
 import { Notifications, type Notification } from './notifications';
 import { StatusBadge } from './status-badge';
 import { useData } from './use-data';
-import { confirmDiscardEdits } from './versioned-edit';
+import { confirmDiscardEdits, EditConflict, useVersionedEdit } from './versioned-edit';
 import { useWorkspaceRoute, workspaceHref, workspaceViews, type WorkspaceRoute } from './workspace-route';
 
 type WorkspaceRole = 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
@@ -21,6 +21,7 @@ type Member = { userId: string; email: string; role: WorkspaceRole; status: 'ACT
 type BoardMember = Member & { workspaceRole: WorkspaceRole; workspaceActive: boolean };
 
 const boardRoles: BoardRole[] = ['MEMBER', 'VIEWER', 'ADMIN'];
+const roleRank: Record<WorkspaceRole, number> = { VIEWER: 0, MEMBER: 1, ADMIN: 2, OWNER: 3 };
 
 function display(value: string) {
   return value[0] + value.slice(1).toLowerCase();
@@ -36,7 +37,7 @@ export function Directory({ account }: { account: string }) {
   const navigation = useWorkspaceRoute();
   const { route, navigate } = navigation;
   const [workspaceVersion, setWorkspaceVersion] = useState(0);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadCount, setUnreadCount] = useState<number | null>(null);
   const notificationTrigger = useRef<HTMLElement | null>(null);
   const focusBoardFromNotice = useRef(false);
   const workspaceView = useRef<HTMLDivElement>(null);
@@ -50,13 +51,29 @@ export function Directory({ account }: { account: string }) {
   useEffect(() => {
     if (route.view === 'boards' && focusBoardFromNotice.current) {
       focusBoardFromNotice.current = false;
+      let observer: MutationObserver | undefined;
       const frame = requestAnimationFrame(() => {
         const view = workspaceView.current;
-        const target = view?.querySelector<HTMLElement>('#kanban-board-heading')
-          ?? view?.querySelector<HTMLElement>('#workspace-boards-heading') ?? view;
-        target?.focus();
+        if (!view) return;
+        const heading = view.querySelector<HTMLElement>('#kanban-board-heading');
+        if (heading) {
+          heading.focus();
+          return;
+        }
+        const fallback = view.querySelector<HTMLElement>('#workspace-boards-heading') ?? view;
+        fallback.focus();
+        observer = new MutationObserver(() => {
+          const loaded = view.querySelector<HTMLElement>('#kanban-board-heading');
+          if (!loaded) return;
+          observer?.disconnect();
+          if (document.activeElement === fallback) loaded.focus();
+        });
+        observer.observe(view, { childList: true, subtree: true });
       });
-      return () => cancelAnimationFrame(frame);
+      return () => {
+        cancelAnimationFrame(frame);
+        observer?.disconnect();
+      };
     }
     if (route.view !== 'notifications' || !notificationTrigger.current) return;
     const trigger = notificationTrigger.current;
@@ -66,16 +83,17 @@ export function Directory({ account }: { account: string }) {
       else document.getElementById('notification-page-heading')?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [route.view]);
+  }, [route.view, route.board, route.workspace]);
 
   function openNotification(entry: Notification, trigger: HTMLElement) {
     if (!entry.workspaceId) return;
     const sameWorkspace = current?.id === entry.workspaceId;
     const opened = navigate({ workspace: sameWorkspace ? route.workspace : entry.workspaceId, view: entry.handoffId ? 'handoffs' : 'boards',
-      board: entry.boardId ?? (sameWorkspace ? route.board : undefined), handoff: entry.handoffId ?? undefined });
+      board: entry.boardId ?? (sameWorkspace ? route.board : undefined), handoff: entry.handoffId ?? undefined,
+      card: entry.cardId ?? undefined });
     if (opened) {
       notificationTrigger.current = trigger;
-      focusBoardFromNotice.current = !entry.handoffId;
+      focusBoardFromNotice.current = !entry.handoffId && !entry.cardId;
     }
   }
 
@@ -93,11 +111,12 @@ export function Directory({ account }: { account: string }) {
       <nav className="workspace-views" aria-label="Workspace views">
         {(Object.keys(workspaceViews) as (keyof typeof workspaceViews)[])
           .filter((view) => view === 'notifications' || (current && (view !== 'settings' || current.role !== 'VIEWER'))).map((view) => {
-          const target = { ...route, view, handoff: undefined };
+          const target = { ...route, view, handoff: undefined, card: undefined };
           return <a key={view} className="nav-button" href={workspaceHref({ ...target, workspace: current?.id ?? route.workspace })}
             aria-current={route.view === view ? 'page' : undefined}
             onClick={(event) => follow(event, () => navigate(target))}>
-            <span>{workspaceViews[view]}</span>{view === 'notifications' && unreadCount > 0 && <span className="nav-unread" aria-label={unreadCount + ' unread'}>{unreadCount}</span>}
+            <span>{workspaceViews[view]}</span>{view === 'notifications' && !!unreadCount &&
+              <span className="nav-unread" aria-label={unreadCount + ' unread'}>{unreadCount > 99 ? '99+' : unreadCount}</span>}
           </a>;
         })}
       </nav>
@@ -125,6 +144,7 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
   const [version, setVersion] = useState(0);
   const [handoffRevision, setHandoffRevision] = useState(0);
   const [visitedInbox, setVisitedInbox] = useState(route.view === 'handoffs');
+  const [boardNotice, setBoardNotice] = useState('');
   const path = '/workspaces/' + workspace.id;
   const boards = useData<Board[]>(path + '/boards', version, 'board', true);
   const lastBoardKey = `scheduler.board.${account}.${workspace.id}`;
@@ -132,7 +152,10 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
   const board = boards?.data?.find((entry) => entry.id === boardId && entry.canRead);
   const admin = workspace.role === 'OWNER' || workspace.role === 'ADMIN';
   const readOnly = workspace.role === 'VIEWER' || (route.view === 'boards' && board && !board.canWrite);
-  const refreshBoards = () => setVersion((value) => value + 1);
+  const refreshBoards = (message?: string) => {
+    if (message) setBoardNotice(message);
+    setVersion((value) => value + 1);
+  };
   const refreshHandoffs = () => setHandoffRevision((value) => value + 1);
   const trigger = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -141,6 +164,12 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
   useEffect(() => {
     if (board) sessionStorage.setItem(lastBoardKey, board.id);
   }, [board?.id, lastBoardKey]);
+
+  useEffect(() => {
+    if (route.view === 'boards' && route.card && boards?.data && !board) {
+      document.getElementById('workspace-boards-heading')?.focus();
+    }
+  }, [route.view, route.card, boards?.data, board]);
 
   useEffect(() => {
     if (route.view === 'handoffs') setVisitedInbox(true);
@@ -177,14 +206,17 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
     <div hidden={route.view !== 'boards'} data-workspace-view="boards">
       <section className="panel">
         <h2 id="workspace-boards-heading" tabIndex={-1}>Boards</h2>
+        {boardNotice && <p role="status">{boardNotice}</p>}
         {boards?.error && <p className="error" role="alert">{boards.error}</p>}
         {route.board && boards?.data && !board && <p className="empty-state">This board is unavailable. Choose an accessible board.</p>}
         {boards?.data?.length === 0 && <p>You have no boards in this workspace.</p>}
         <ul className="board-list">
           {boards?.data?.map((entry) => <li key={entry.id}>
             {entry.canRead ? <button className="nav-button" aria-current={board?.id === entry.id ? 'true' : undefined}
-              onClick={() => navigate({ ...route, board: entry.id, handoff: undefined })}>{entry.title}</button>
-              : <><strong>{entry.title}</strong><span className="muted">Admin metadata</span></>}
+              onClick={() => {
+                if (navigate({ ...route, board: entry.id, handoff: undefined, card: undefined })) setBoardNotice('');
+              }}>{entry.title}</button>
+              : <><strong>{entry.title}</strong><span className="muted">Admin metadata · Board access required to open</span></>}
           </li>)}
         </ul>
         {admin && <ActionForm className="inline-form" label="Create board" confirmSubmit={() => confirmDiscardEdits()} action={async (data) => {
@@ -193,7 +225,8 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
           navigate({ ...route, board: created.id }, { discardConfirmed: true });
         }}><label>Board name<input name="title" maxLength={120} required /></label></ActionForm>}
       </section>
-      {board && <BoardPanel key={board.id} boardId={board.id} boards={boards?.data ?? []} onChange={refreshBoards}
+      {board && <BoardPanel key={board.id} boardId={board.id} targetCard={route.view === 'boards' ? route.card : undefined}
+        boards={boards?.data ?? []} onChange={refreshBoards}
         handoffRevision={handoffRevision} openHandoff={openHandoff} onPublished={(id) => { openHandoff(id); refreshHandoffs(); }} />}
     </div>
     {(visitedInbox || route.view === 'handoffs') && <div hidden={route.view !== 'handoffs'} data-workspace-view="handoffs">
@@ -201,24 +234,37 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
     </div>}
     {route.view === 'settings' && <section aria-label="Settings" data-workspace-view="settings">
       <h2>Workspace settings</h2>
-      {admin && <HandoffRouteAdmin workspaceId={workspace.id} boards={boards?.data ?? []} />}
-      {board?.canManageMembers && <>
-        <HandoffRecovery boardId={board.id} onChange={refreshHandoffs} />
-        <section className="panel"><BoardMembers board={board} onChange={refreshBoards} /></section>
-      </>}
-      {admin && <WorkspaceMembers workspace={workspace} boards={boards?.data ?? []} onChange={() => {
-        refreshBoards();
-        refreshWorkspace();
-      }} />}
-      {!admin && !board?.canManageMembers && <p className="empty-state">Settings are available to workspace or board administrators.</p>}
+      {admin && <section aria-label={'Workspace administration for ' + workspace.name}>
+        <h3>Workspace administration · {workspace.name}</h3>
+        <HandoffRouteAdmin workspaceId={workspace.id} boards={boards?.data ?? []} />
+        <WorkspaceMembers workspace={workspace} boards={boards?.data ?? []} onChange={() => {
+          refreshBoards();
+          refreshWorkspace();
+        }} />
+      </section>}
+      {boards?.data?.some((entry) => entry.canManageMembers) && <section aria-labelledby="board-administration">
+        <h3 id="board-administration">Board administration{board?.canManageMembers ? ' · ' + board.title : ''}</h3>
+        <label>Board to manage<select value={board?.canManageMembers ? board.id : ''}
+          onChange={(event) => navigate({ ...route, board: event.target.value, handoff: undefined })}>
+          <option value="" disabled>Choose a board you manage</option>
+          {boards.data.filter((entry) => entry.canManageMembers).map((entry) =>
+            <option key={entry.id} value={entry.id}>{entry.title}</option>)}
+        </select></label>
+        {board?.canManageMembers && <div key={board.id}>
+          <HandoffRecovery boardId={board.id} boardTitle={board.title} onChange={refreshHandoffs} />
+          <section className="panel"><BoardMembers board={board} onChange={refreshBoards} /></section>
+        </div>}
+      </section>}
+      {!admin && boards?.data && !boards.data.some((entry) => entry.canManageMembers) &&
+        <p className="empty-state">Settings are available to workspace or board administrators.</p>}
     </section>}
     {route.handoff && <HandoffReview key={route.handoff} id={route.handoff} workspaceId={workspace.id}
       version={handoffRevision} refresh={refreshHandoffs} close={closeReview} />}
   </>;
 }
 
-function BoardPanel({ boardId, boards, onChange, handoffRevision, openHandoff, onPublished }: {
-  boardId: string; boards: Board[]; onChange: () => void; handoffRevision: number;
+function BoardPanel({ boardId, targetCard, boards, onChange, handoffRevision, openHandoff, onPublished }: {
+  boardId: string; targetCard?: string; boards: Board[]; onChange: (message?: string) => void; handoffRevision: number;
   openHandoff: (id: string, trigger: HTMLElement) => void; onPublished: (id: string) => void;
 }) {
   const board = useData<Board>('/boards/' + boardId, 0, 'board', true);
@@ -227,7 +273,7 @@ function BoardPanel({ boardId, boards, onChange, handoffRevision, openHandoff, o
   return <>
     {board.error && <p className="error" role="alert">{board.error}</p>}
     {board.data.canWrite && <HandoffDrafts boardId={boardId} onPublished={onPublished} />}
-    <Kanban boardId={boardId} boards={boards} onDirectoryChange={onChange} openHandoff={openHandoff}
+    <Kanban boardId={boardId} targetCard={targetCard} boards={boards} onDirectoryChange={onChange} openHandoff={openHandoff}
       handoffRevision={handoffRevision} />
   </>;
 }
@@ -235,31 +281,38 @@ function BoardPanel({ boardId, boards, onChange, handoffRevision, openHandoff, o
 function BoardMembers({ board, onChange }: { board: Board; onChange: () => void }) {
   const [version, setVersion] = useState(0);
   const path = '/boards/' + board.id + '/members';
-  const members = useData<BoardMember[]>(path, version, 'access');
+  const members = useData<BoardMember[]>(path, version, 'access', true);
   const refresh = () => { setVersion((value) => value + 1); onChange(); };
 
   return <div className="management">
-    <h3>Board members</h3>
+    <h3>Members on {board.title}</h3>
     {members?.error && <p className="error" role="alert">{members.error}</p>}
-    {members?.data?.map((member) => <MembershipEditor key={member.userId + member.role + member.status}
-      member={member} roles={boardRoles} path={path} refresh={refresh} />)}
-    <ActionForm className="inline-form" label="Grant board access" action={async (data) => {
-      await send(path, { email: field(data, 'email'), role: field(data, 'role') });
-      refresh();
-      return 'Board access granted.';
-    }}>
-      <label>Workspace member email<input name="email" type="email" maxLength={254} required /></label>
-      <Roles roles={boardRoles} />
-    </ActionForm>
-    <ActionForm className="inline-form" label="Email a board invitation" action={async (data) => {
-      await send('/workspaces/' + board.workspaceId + '/invitations', {
-        email: field(data, 'email'), boardId: board.id, boardRole: field(data, 'role'),
-      });
-      return 'Invitation sent.';
-    }}>
-      <label>Workspace member email<input name="email" type="email" maxLength={254} required /></label>
-      <Roles roles={boardRoles} />
-    </ActionForm>
+    {members?.data?.map((member) => <MembershipEditor key={member.userId} member={member} roles={boardRoles}
+      path={path} scope={'board “' + board.title + '”'} refresh={refresh} />)}
+    <section className="settings-actions" aria-label={'Invite to ' + board.title}>
+      <h4>Invite to {board.title}</h4>
+      <p className="muted">Send an email invitation to an existing workspace member.</p>
+      <ActionForm className="inline-form" label="Email a board invitation" resetOnSuccess action={async (data) => {
+        await send('/workspaces/' + board.workspaceId + '/invitations', {
+          email: field(data, 'email'), boardId: board.id, boardRole: field(data, 'role'),
+        });
+        return 'Invitation sent.';
+      }}>
+        <label>Workspace member email<input name="email" type="email" maxLength={254} required /></label>
+        <Roles roles={boardRoles} label="Board role" />
+      </ActionForm>
+    </section>
+    <details className="settings-actions">
+      <summary>Grant access directly</summary>
+      <ActionForm className="inline-form" label="Grant board access" emphasis="secondary" resetOnSuccess action={async (data) => {
+        await send(path, { email: field(data, 'email'), role: field(data, 'role') });
+        refresh();
+        return 'Board access granted.';
+      }}>
+        <label>Workspace member email<input name="email" type="email" maxLength={254} required /></label>
+        <Roles roles={boardRoles} label="Board role" />
+      </ActionForm>
+    </details>
   </div>;
 }
 
@@ -267,71 +320,117 @@ function WorkspaceMembers({ workspace, boards, onChange }: {
   workspace: Workspace; boards: Board[]; onChange: () => void;
 }) {
   const [version, setVersion] = useState(0);
+  const [inviteBoard, setInviteBoard] = useState('');
   const path = '/workspaces/' + workspace.id;
-  const members = useData<Member[]>(path + '/members', version, 'access');
+  const members = useData<Member[]>(path + '/members', version, 'access', true);
   const owner = workspace.role === 'OWNER';
   const roles = owner ? boardRoles : boardRoles.filter((role) => role !== 'ADMIN');
   const adminBoards = boards.filter((board) => board.canManageMembers);
+  const includedBoard = adminBoards.find(({ id }) => id === inviteBoard);
   const successors = members?.data?.filter((member) => member.role !== 'OWNER' && member.status === 'ACTIVE');
   const refresh = () => { setVersion((value) => value + 1); onChange(); };
 
   return <section className="panel management">
     <h2>Workspace members</h2>
     {members?.error && <p className="error" role="alert">{members.error}</p>}
-    {members?.data?.map((member) => member.role === 'OWNER' || (!owner && member.role === 'ADMIN')
-      ? <p key={member.userId}>{member.email} · {display(member.role)} · {display(member.status)}</p>
-      : <MembershipEditor key={member.userId + member.role + member.status} member={member}
-          roles={roles} path={path + '/members'} refresh={refresh} />)}
-    <ActionForm className="inline-form" label="Send workspace invitation" action={async (data) => {
-      const boardId = field(data, 'boardId');
-      await send(path + '/invitations', {
-        email: field(data, 'email'), workspaceRole: field(data, 'role'),
-        boardId: boardId || undefined, boardRole: boardId ? field(data, 'boardRole') : undefined,
-      });
-      return 'Invitation sent.';
-    }}>
-      <label>Email<input name="email" type="email" maxLength={254} required /></label>
-      <Roles roles={roles} label="Workspace role" />
-      {adminBoards.length > 0 && <>
-        <label>Include a board<select name="boardId"><option value="">No board</option>
-          {adminBoards.map((board) => <option key={board.id} value={board.id}>{board.title}</option>)}
+    {members?.data?.map((member) => <MembershipEditor key={member.userId} member={member}
+      roles={roles} path={path + '/members'} scope={'workspace “' + workspace.name + '”'} refresh={refresh}
+      editable={member.role !== 'OWNER' && (owner || member.role !== 'ADMIN')} />)}
+    <section className="settings-actions" aria-label={'Invite to ' + workspace.name}>
+      <h3>Invite to {workspace.name}</h3>
+      <ActionForm className="inline-form" label="Send workspace invitation" resetOnSuccess action={async (data) => {
+        const boardId = field(data, 'boardId');
+        await send(path + '/invitations', {
+          email: field(data, 'email'), workspaceRole: field(data, 'role'),
+          boardId: boardId || undefined, boardRole: boardId ? field(data, 'boardRole') : undefined,
+        });
+        setInviteBoard('');
+        return 'Invitation sent.';
+      }}>
+        <label>Email<input name="email" type="email" maxLength={254} required /></label>
+        <Roles roles={roles} label="Workspace role" />
+        {adminBoards.length > 0 && <>
+          <label>Include a board<select name="boardId" value={includedBoard?.id ?? ''} onChange={(event) => setInviteBoard(event.target.value)}>
+            <option value="">No board</option>
+            {adminBoards.map((board) => <option key={board.id} value={board.id}>{board.title}</option>)}
+          </select></label>
+          {includedBoard && <Roles name="boardRole" roles={boardRoles} label="Board role" />}
+        </>}
+      </ActionForm>
+    </section>
+    {owner && !!successors?.length && <section className="settings-actions settings-consequential" aria-label="Workspace ownership">
+      <h3>Workspace ownership</h3>
+      <ActionForm className="inline-form" label="Transfer ownership" emphasis="danger" describeConfirmation={(data) => {
+        const successor = successors.find(({ userId }) => userId === field(data, 'userId'));
+        if (successor) return 'Transfer ownership of “' + workspace.name + '” to ' + successor.email
+          + '? They will become Owner and your role will change to Admin.';
+      }} action={async (data) => {
+        await send(path + '/ownership-transfer', { userId: field(data, 'userId') });
+        refresh();
+        return 'Ownership transferred.';
+      }}>
+        <label>New owner<select name="userId" defaultValue="" required>
+          <option value="" disabled>Choose an active member</option>
+          {successors.map((member) => <option key={member.userId} value={member.userId}>{member.email}</option>)}
         </select></label>
-        <Roles name="boardRole" roles={boardRoles} label="Board role" />
-      </>}
-    </ActionForm>
-    {owner && !!successors?.length && <ActionForm className="inline-form" label="Transfer ownership" action={async (data) => {
-      await send(path + '/ownership-transfer', { userId: field(data, 'userId') });
-      refresh();
-      return 'Ownership transferred.';
-    }}>
-      <label>New owner<select name="userId" defaultValue="" required>
-        <option value="" disabled>Choose an active member</option>
-        {successors.map((member) => <option key={member.userId} value={member.userId}>{member.email}</option>)}
-      </select></label>
-    </ActionForm>}
+      </ActionForm>
+    </section>}
   </section>;
 }
 
-function Roles({ roles, value = 'MEMBER', name = 'role', label = 'Role' }: {
-  roles: BoardRole[]; value?: WorkspaceRole; name?: string; label?: string;
+function Roles({ roles, value = 'MEMBER', name = 'role', label = 'Role', accessibleLabel, onChange }: {
+  roles: BoardRole[]; value?: WorkspaceRole; name?: string; label?: string; accessibleLabel?: string; onChange?: (role: WorkspaceRole) => void;
 }) {
-  return <label>{label}<select name={name} defaultValue={value}>
+  return <label>{label}<select name={name} aria-label={accessibleLabel} defaultValue={onChange ? undefined : value} value={onChange ? value : undefined}
+    onChange={onChange && ((event) => onChange(event.target.value as WorkspaceRole))}>
     {roles.map((role) => <option key={role} value={role}>{display(role)}</option>)}
   </select></label>;
 }
 
-function MembershipEditor({ member, roles, path, refresh }: {
-  member: Member; roles: BoardRole[]; path: string; refresh: () => void;
+function MembershipEditor({ member, roles, path, scope, refresh, editable = true }: {
+  member: Member | BoardMember; roles: BoardRole[]; path: string; scope: string; refresh: () => void; editable?: boolean;
 }) {
-  return <ActionForm className="inline-form member-row" label="Save" action={async (data) => {
-    await send(path + '/' + member.userId, { role: field(data, 'role'), status: field(data, 'status') }, 'PATCH');
-    refresh();
-    return 'Membership updated.';
-  }}>
+  const memberPath = path + '/' + member.userId;
+  const edit = useVersionedEdit('/settings' + memberPath, { ...member, version: member.role + '/' + member.status },
+    ({ role, status }) => ({ role, status }));
+  const { role, status } = edit.values;
+  const reducesAccess = (status === 'SUSPENDED' && member.status === 'ACTIVE')
+    || roleRank[role as WorkspaceRole] < roleRank[member.role];
+  const differences = () => edit.differences({ role: 'Role', status: 'Status' }, (_, value) => display(String(value)));
+  if (!editable) return <div>
+    <p>{member.email} · {display(member.role)} · {display(member.status)}</p>
+    {edit.dirty && <>
+      <p role="status">Your current access cannot save changes to this membership.</p>
+      <EditConflict rows={differences()} />
+      <button type="button" className="text-button" onClick={edit.discard}>Discard edits</button>
+    </>}
+  </div>;
+  return <ActionForm className="inline-form member-row" label="Save changes" accessibleLabel={'Save changes for ' + member.email}
+    emphasis={reducesAccess ? 'danger' : 'primary'} submitDisabled={edit.conflict || !edit.dirty}
+    describeConfirmation={() => 'Change access for ' + member.email + ' on ' + scope + '? '
+      + display(member.role) + ' · ' + display(member.status) + ' → ' + display(role) + ' · ' + display(status) + '.'
+      + (status === 'SUSPENDED' ? ' This person will lose access in this scope.' : '')}
+    action={async () => {
+      try {
+        await send(memberPath, { role, status, expectedRole: edit.base.role, expectedStatus: edit.base.status }, 'PATCH');
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'STALE_MEMBERSHIP') refresh();
+        throw error;
+      }
+      edit.discard();
+      refresh();
+      return 'Membership updated.';
+    }}>
     <p className="member-email">{member.email}</p>
-    <Roles roles={roles} value={member.role} />
-    <label>Status<select name="status" defaultValue={member.status}>
+    {'workspaceActive' in member && <p className="muted">{!member.workspaceActive || status === 'SUSPENDED' ? 'Effective board access · Inactive'
+      : member.workspaceRole === 'VIEWER' ? 'Effective board access · Read-only because the workspace role is Viewer'
+      : role === 'VIEWER' ? 'Effective board access · Read-only'
+      : role === 'ADMIN' ? 'Effective board access · Manage and edit' : 'Effective board access · Edit'}</p>}
+    <Roles roles={roles} value={role} accessibleLabel={'Role for ' + member.email + ' on ' + scope} onChange={(next) => edit.change('role', next)} />
+    <label>Status<select name="status" aria-label={'Status for ' + member.email + ' on ' + scope}
+      value={status} onChange={(event) => edit.change('status', event.target.value as Member['status'])}>
       <option value="ACTIVE">Active</option><option value="SUSPENDED">Suspended</option>
     </select></label>
+    {edit.conflict && <EditConflict rows={differences()} reapply={edit.reapply} />}
   </ActionForm>;
 }

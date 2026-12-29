@@ -20,12 +20,12 @@ export function readDeadline(data: FormData, saved?: Deadline): Deadline {
   };
 }
 
-export function HandoffDates({ committed, pending }: { committed: Deadline | null; pending: Deadline | null }) {
+export function HandoffDates({ committed, pending, cancelled }: { committed: Deadline | null; pending: Deadline | null; cancelled?: boolean }) {
   return <dl className="handoff-date-pair">
     <div>
       <dt>Agreed deadline</dt>
       <dd>{committed ? <time dateTime={committed.deadline}>{deadlineText(committed.deadline, committed.timeZone)}</time>
-        : 'Awaiting agreement'}</dd>
+        : cancelled ? 'Cancelled before a deadline was agreed' : 'Awaiting agreement'}</dd>
     </div>
     {pending && <div className="proposed-date">
       <dt>Pending deadline proposal</dt>

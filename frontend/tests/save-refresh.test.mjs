@@ -50,6 +50,9 @@ async function start(t) {
   const server = {
     card: { id: 'fixture', columnId: todo.id, title, description: '', priority: 'NORMAL', labelIds: [], version: 0 },
     secondCard: { id: 'second', columnId: todo.id, title: secondTitle, description: '', priority: 'NORMAL', labelIds: [], version: 0 },
+    createdCards: [],
+    createRequests: 0,
+    waitForCreate: undefined,
     draft: { id: 'draft', routeId: 'route', routeAlias: 'Engineering to QA', title: handoffTitle,
       brief: 'Original brief', deadline: '2030-01-04T17:00:00+05:30', timeZone: 'Asia/Kolkata', reason: 'Original reason', version: 0 },
     comments: [],
@@ -118,8 +121,15 @@ async function start(t) {
       server.notifications = server.notifications.map(entry => entry.id === id ? { ...entry, readAt: time(55) } : entry);
       return new Response(null, { status: 204 });
     }
+    if (path.startsWith('/cards/created-')) {
+      const [, , id, detail] = path.split('/');
+      if (detail === 'handoff-gates') return json({ blockingCount: 0, gates: [] });
+      if (detail === 'attachments') return json([]);
+      if (detail) return json(page());
+      return json(server.createdCards.find(card => card.id === id));
+    }
     switch (path) {
-      case '/session': return server.sessionExpired ? json({ message: 'Signed out.' }, 401) : json({ email });
+      case '/session': return server.sessionExpired ? json({ message: 'Signed out.' }, 401) : json({ email, userId: email });
       case '/csrf': return json({ headerName: 'X-CSRF-TOKEN', token: 'test' });
       case '/workspaces': return json([{ id: 'pilot', role: 'MEMBER', timeZone: 'UTC', name: 'Release Pilot' }]);
       case '/workspaces/pilot/boards':
@@ -143,13 +153,27 @@ async function start(t) {
         }
         return json(paginate(server.boardActivity, query));
       case '/boards/qa': return json(otherBoard);
-      case '/boards/qa/kanban': return json({ board: otherBoard, canWrite: false, columns: [todo], cards: [], labels: [], assignees: [] });
-      case '/boards/engineering/kanban':
+      case '/boards/qa/kanban':
+        await server.holdOtherBoard;
+        return json({ board: otherBoard, canWrite: false, columns: [todo], cards: [], labels: [], assignees: [] });
+      case '/boards/engineering/columns/todo/cards': {
+        const id = 'created-' + ++server.createRequests;
+        await server.waitForCreate;
+        const card = { ...JSON.parse(options.body), id, columnId: todo.id, version: 0 };
+        server.createdCards.push(card);
+        return json(card, 201);
+      }
+      case '/boards/engineering/kanban': {
         server.boardReads += 1;
+        const cards = [server.card, server.secondCard, ...server.createdCards];
+        const search = query.get('q');
+        if (search) await server.holdFilteredRead;
         return server.failBoard
           ? json({ code: 'UNAVAILABLE', message: 'Board refresh unavailable.' }, 503)
-          : json({ board, canWrite: true, columns: [todo, active], cards: [server.card, server.secondCard], labels: [], assignees: [],
+          : json({ board, canWrite: true, columns: [todo, active], labels: [], assignees: [],
+            cards: server.filterBoard && search ? cards.filter(card => card.title.toLowerCase().includes(search.toLowerCase())) : cards,
             gateSummaries: server.handoffReview && { fixture: { blockingCount: 1, reviewHandoffId: server.handoffReview.id } } });
+      }
       case '/handoffs/review':
         if (server.failHandoffRead) return json({ message: 'Handoff refresh unavailable.' }, 503);
         return server.handoffReview ? json(server.handoffReview) : json({ message: 'Unavailable' }, 404);
@@ -165,7 +189,7 @@ async function start(t) {
         server.uploadCount += 1;
         if (server.uploadOutcome === 'unknown') throw new TypeError('Upload response lost');
         if (server.uploadOutcome === 'rejected') return json({ message: 'Invalid upload' }, 400);
-        { const file = { id: 'staged-one', filename: 'qa-smoke-v2.pdf', byteSize: 8 };
+        { const file = { id: options.body.get('uploadId'), filename: 'qa-smoke-v2.pdf', byteSize: 8 };
           server.staged.push(file);
           if (server.uploadOutcome === 'saved-response-lost') throw new TypeError('Upload response lost after saving');
           return json(file); }
@@ -181,6 +205,9 @@ async function start(t) {
         return json({ id: deliveryId });
       }
       case '/cards/fixture': return options.method === 'PATCH' ? patch('card', options.body) : json(server.card);
+      case '/cards/fixture/archive':
+        (server.archives ??= []).push(JSON.parse(options.body));
+        return json({ code: 'CARD_BLOCKED', message: 'A required handoff still blocks this card.' }, 409);
       case '/cards/second': return json(server.secondCard);
       case '/cards/fixture/attachments': return json([]);
       case '/cards/second/attachments': return json([]);
@@ -272,6 +299,78 @@ async function start(t) {
   await reaches(() => button('Move card') && button('Post comment') && text().includes('No comments yet.'), 'Card controls should load');
   return { window, document, server, button, text, reaches, column, moveCard, setComment, change, incoming, connect, disconnect, online, openDraft };
 }
+
+test('zero board matches states the result and clearing resets inputs and ignores a late response', async t => {
+  const { window, document, server, reaches, button, change, text } = await start(t);
+  server.filterBoard = true;
+  const controls = document.querySelector('form[aria-label="Board filters"]');
+  const search = controls.elements.q;
+  change(search, 'no matching card');
+  change(controls.elements.status, 'DONE');
+  change(controls.elements.dueBefore, '2030-01-02');
+  button('Apply filters').click();
+  await reaches(() => text().includes('No cards match your filters.') && !button(title), 'Render the confirmed empty result');
+  const pending = deferred();
+  server.holdFilteredRead = pending.promise;
+  const reads = server.boardReads;
+  change(search, 'late results');
+  button('Apply filters').click();
+  await reaches(() => server.boardReads === reads + 1 && text().includes('Updating board results…'), 'Report that the newer filters are loading');
+  button('Clear filters').click();
+  await reaches(() => button(title) && !text().includes('No cards match your filters.'), 'Restore the unfiltered cards');
+  assert.deepEqual([...new document.defaultView.FormData(controls).values()], ['', '', '', '', '']);
+  assert.equal(document.activeElement, search);
+  pending.resolve();
+  await new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+  assert.equal(document.querySelector('.kanban-columns').getAttribute('aria-busy'), 'false');
+  assert.ok(!text().includes('No cards match your filters.'));
+  assert.ok(button(title));
+});
+
+test('card header actions focus their sections and keep the draft when navigating inside the card', async t => {
+  const { document, button, change } = await start(t);
+  const card = document.querySelector('[aria-label="Card detail"]');
+  const titleField = card.querySelector('input[name=title]');
+  change(titleField, 'Keep this draft while reading requirements');
+  const links = card.querySelector('nav[aria-label="Card sections"]');
+  for (const [label, heading] of [['Move', 'Move card'], ['Requirements', 'Handoff requirements'], ['Activity', 'Card activity']]) {
+    assert.ok(links.contains(button(label)));
+    button(label).click();
+    assert.equal(document.activeElement.textContent, heading);
+    assert.equal(titleField.value, 'Keep this draft while reading requirements');
+  }
+});
+
+test('card actions distinguish save from archive and confirm the named archive before writing', async t => {
+  const { document, server, button, change, reaches, text } = await start(t);
+  const detail = document.querySelector('[aria-label="Card detail"]');
+  const titleField = detail.querySelector('input[name=title]');
+  assert.ok(button('Save card').matches('.action-primary:disabled'));
+  change(titleField, 'Keep my draft through archive confirmation');
+  assert.ok(button('Save card').matches('.action-primary:enabled'));
+  assert.ok(button('Discard edits').matches('.action-secondary'));
+  const archive = button('Archive card');
+  assert.ok(archive.matches('.action-danger'));
+  const prompt = () => detail.querySelector('[aria-label="Confirm archive card"]');
+  archive.click();
+  await reaches(prompt, 'Open the named confirmation');
+  const confirmation = prompt();
+  assert.match(confirmation.textContent, /Archive “Synthetic QA-02 card” on “Engineering”\?/);
+  assert.match(confirmation.textContent, /Unsaved edits in this selection will be discarded/);
+  assert.equal(document.activeElement, confirmation.querySelector('p'));
+  button('Cancel').click();
+  await reaches(() => !prompt(), 'Dismiss the confirmation without archiving');
+  assert.equal(document.activeElement, archive);
+  assert.equal(titleField.value, 'Keep my draft through archive confirmation');
+  assert.equal(server.archives, undefined);
+  archive.click();
+  await reaches(prompt, 'Reopen the archive confirmation');
+  assert.ok(button('Confirm archive card').matches('.action-danger-confirm'));
+  button('Confirm archive card').click();
+  await reaches(() => text().includes('A required handoff still blocks this card.'), 'Show the archive error in the card');
+  assert.deepEqual(server.archives, [{ expectedVersion: 0 }]);
+  assert.equal(titleField.value, 'Keep my draft through archive confirmation');
+});
 
 test('a confirmed move stays visible when the board refresh fails', async t => {
   const { server, reaches, text, button, column, moveCard } = await start(t);
@@ -458,6 +557,36 @@ test('leaving an edited card prompts before switching items or closing', async t
   await reaches(() => titleField()?.value === title, 'Return to the saved title');
 });
 
+test('adding a card protects the current title and any edits made while creation is pending', async t => {
+  const { document, server, button, reaches, change } = await start(t);
+  const titleField = () => document.querySelector('[aria-label="Card detail"] input[name=title]');
+  const newTitle = button('Add card').closest('form').querySelector('input[name=title]');
+  change(titleField(), 'Keep my unsaved title');
+  change(newTitle, 'New synthetic card');
+  button('Add card').click();
+  assert.equal(server.confirmations, 1);
+  assert.equal(server.createRequests, 0);
+  assert.equal(titleField().value, 'Keep my unsaved title');
+  assert.equal(newTitle.value, 'New synthetic card');
+
+  server.approveLeave = true;
+  const write = deferred();
+  server.waitForCreate = write.promise;
+  button('Add card').click();
+  await reaches(() => server.createRequests === 1, 'Start the confirmed creation');
+  change(titleField(), 'New edit while creation is pending');
+  write.resolve();
+  await reaches(() => button('New synthetic card'), 'The created card appears on the board');
+  assert.equal(titleField().value, 'New edit while creation is pending');
+
+  change(newTitle, 'Open after discarding');
+  button('Add card').click();
+  await reaches(() => titleField()?.value === 'Open after discarding', 'Open the new card after accepting the discard');
+  assert.equal(server.createRequests, 2);
+  assert.equal(server.confirmations, 3);
+  assert.equal(server.card.title, title);
+});
+
 test('a stale save uses the original version and keeps the draft for comparison', async t => {
   const { document, server, button, reaches, change, text } = await start(t);
   const input = document.querySelector('[aria-label="Card detail"] input[name=title]');
@@ -497,7 +626,7 @@ test('live board refresh retains the complete loaded history when records arrive
   assert.deepEqual(text().match(/Activity [1-8]/g), [8, 7, 6, 5, 4, 3, 2, 1].map(n => 'Activity ' + n));
 });
 
-test('marking a notification on an older page reconciles the server count and leaves the row visible', async t => {
+test('marking a notification on an older page reconciles the count and keeps focus in its row', async t => {
   const { document, server, button, reaches, text, incoming } = await start(t);
   server.notifications = [4, 3, 2, 1].map(notice);
   document.querySelector('nav[aria-label="Workspace views"] a[href*="notifications"]').click();
@@ -506,10 +635,17 @@ test('marking a notification on an older page reconciles the server count and le
   button('Load older notifications').click();
   await reaches(() => text().includes('Notification 1'), 'Load the older notification');
   const older = () => [...document.querySelectorAll('.notifications li')].find(row => row.textContent.includes('Notification 1'));
-  [...older().querySelectorAll('button')].find(item => item.textContent === 'Mark read').click();
+  const row = older();
+  const mark = [...row.querySelectorAll('button')].find(item => item.textContent === 'Mark read');
+  assert.equal(row.querySelector('.action-primary').textContent, 'Open board');
+  assert.ok(mark.matches('.action-secondary'));
+  mark.focus();
+  mark.click();
+  assert.equal(document.activeElement, row, 'Move focus before the submit button becomes disabled');
   await reaches(() => document.querySelector('.notification-heading').textContent.includes('3 unread'), 'Reconcile the authoritative unread count');
-  assert.ok(older(), 'The old notification must still be visible');
+  assert.equal(older(), row, 'The old notification must still be visible');
   assert.ok(!older().textContent.includes('Unread'));
+  assert.equal(document.activeElement, row, 'Keep focus while the Mark read action disappears');
 });
 
 test('workspace navigation isolates boards, handoffs, settings and notifications; notification review returns to its origin', async t => {
@@ -554,15 +690,19 @@ test('workspace navigation isolates boards, handoffs, settings and notifications
 
 test('opening a board notification focuses the board and Back restores the notification action', async t => {
   const { window, document, server, reaches, button, incoming } = await start(t);
-  server.notifications = [notice(1)];
+  const slow = deferred();
+  server.holdOtherBoard = slow.promise;
+  server.notifications = [{ ...notice(1), boardId: otherBoard.id, boardTitle: otherBoard.title }];
   incoming('message');
   document.querySelector('nav[aria-label="Workspace views"] a[href*="view=notifications"]').click();
   await reaches(() => button('Open board'), 'Show the board notification');
   const open = button('Open board');
   open.focus();
   open.click();
+  await reaches(() => document.activeElement.id === 'workspace-boards-heading', 'Focus the Boards heading while the destination loads');
+  slow.resolve();
   await reaches(() => document.activeElement === document.querySelector('.kanban h2'), 'Focus the loaded board heading');
-  assert.equal(document.activeElement.textContent, 'Engineering');
+  assert.equal(document.activeElement.textContent, otherBoard.title);
   window.history.back();
   await reaches(() => document.activeElement === open, 'Return focus to the original notification action');
 });
@@ -622,6 +762,8 @@ function reviewFixture(server) {
 test('one board click opens the same review as the inbox and closing restores board focus and filters', async t => {
   const { window, document, server, button, reaches, change, incoming } = await start(t);
   reviewFixture(server);
+  server.handoffReview.pending = { id: 'pending-proposal', revision: 2, deadline: time(15), timeZone: 'UTC',
+    proposer: email, proposerSide: 'REQUESTER', reason: 'Allow time for the release' };
   const search = document.querySelector('input[name=q]');
   change(search, 'release');
   button('Apply filters').click();
@@ -633,12 +775,15 @@ test('one board click opens the same review as the inbox and closing restores bo
   trigger.click();
   await reaches(() => button('Approve v2'), 'Open the current review without visiting the inbox');
   const panel = () => document.querySelector('dialog[open]');
-  assert.match(panel().textContent, /Next actorasha@example\.test/);
+  const actions = panel().querySelector('[aria-label="Next actions"]');
+  assert.match(actions.textContent, /Deadline decisionravi@example\.test/);
+  assert.match(actions.textContent, /Evidence decisionasha@example\.testReview v2\. same-name\.pdf/);
   assert.match(panel().textContent, /Agreed deadline/);
+  assert.match(panel().textContent, /Pending deadline proposal/);
   assert.match(panel().textContent, /same-name\.pdf/);
   const reviewGrid = panel().querySelector('.review-grid');
   assert.deepEqual([...reviewGrid.children].map(node => node.getAttribute('aria-label')),
-    ['Current delivery evidence', 'Deadline status', 'Evidence revisions', 'Handoff requirement']);
+    ['Current delivery evidence', 'Evidence revisions', 'Handoff requirement']);
   const activityDisclosure = panel().querySelector('.review-activity');
   assert.equal(activityDisclosure.open, false, 'Full activity is collapsed by default');
   activityDisclosure.open = true;
@@ -674,6 +819,57 @@ test('one board click opens the same review as the inbox and closing restores bo
   assert.equal(search.value, 'release');
 });
 
+test('Back, Escape, and browser Back guard an unsent evidence summary and preserve staged files', async t => {
+  const { window, document, server, button, reaches, change, incoming } = await start(t);
+  reviewFixture(server);
+  server.handoffReview.status = 'IN_PROGRESS';
+  server.handoffReview.yourSide = 'FULFILLER';
+  server.handoffInbox[0] = { ...server.handoffInbox[0], ...server.handoffReview };
+  server.staged = [{ id: 'staged-one', filename: 'qa-smoke-v2.pdf', byteSize: 8 }];
+  incoming('board');
+  await reaches(() => button('Open handoff review'), 'Open the QA handoff');
+  const open = button('Open handoff review');
+  open.focus();
+  open.click();
+  await reaches(() => button('Upload or submit evidence'), 'Show the evidence preparation action');
+  button('Upload or submit evidence').click();
+  const review = document.querySelector('dialog[open]');
+  const summary = () => review.querySelector('textarea[name=description]');
+  await reaches(summary, 'Load the evidence form');
+  change(summary(), 'Keep the unsent evidence summary');
+  const reviewUrl = window.location.href;
+  assert.equal(window.dispatchEvent(new window.Event('beforeunload', { cancelable: true })), false);
+
+  button('\u2190 Back').click();
+  await reaches(() => server.confirmations === 1, 'Guard the review Back action');
+  assert.equal(window.location.href, reviewUrl);
+  assert.equal(window.history.state.review, true);
+  assert.equal(summary().value, 'Keep the unsent evidence summary');
+
+  review.dispatchEvent(new window.Event('cancel', { cancelable: true }));
+  await reaches(() => server.confirmations === 2, 'Guard Escape');
+  assert.equal(window.location.href, reviewUrl);
+  assert.equal(summary().value, 'Keep the unsent evidence summary');
+
+  window.history.back();
+  await reaches(() => server.confirmations === 3, 'Guard browser Back');
+  assert.equal(window.location.href, reviewUrl);
+  assert.equal(summary().value, 'Keep the unsent evidence summary');
+  assert.ok(review.querySelector('[href="/api/v1/files/staged-one"]'));
+
+  server.approveLeave = true;
+  button('\u2190 Back').click();
+  await reaches(() => !document.querySelector('dialog[open]') && document.activeElement === open, 'Restore the origin after discarding');
+  assert.equal(server.confirmations, 4);
+  assert.equal(window.dispatchEvent(new window.Event('beforeunload', { cancelable: true })), true);
+  open.click();
+  await reaches(() => button('Upload or submit evidence'), 'Reopen the same evidence form');
+  button('Upload or submit evidence').click();
+  const reopened = document.querySelector('dialog[open]');
+  await reaches(() => reopened.querySelector('[href="/api/v1/files/staged-one"]'), 'Previously staged file remains');
+  assert.equal(reopened.querySelector('textarea[name=description]').value, '');
+});
+
 test('unknown upload blocks retries until the attachment list is checked and retains the evidence draft', async t => {
   const { window, document, server, button, reaches, change, incoming } = await start(t);
   reviewFixture(server);
@@ -685,19 +881,26 @@ test('unknown upload blocks retries until the attachment list is checked and ret
   button('Open handoff review').click();
   await reaches(() => button('Upload or submit evidence'), 'Show the submit panel');
   button('Upload or submit evidence').click();
-  await reaches(() => document.querySelector('dialog[open] textarea[name=description]'), 'Show staged upload form');
+  await reaches(() => document.querySelector('dialog[open] input[type=file]'), 'Show staged upload form');
   const reviewDialog = document.querySelector('dialog[open]');
   const draft = reviewDialog.querySelector('textarea[name=description]');
   change(draft, 'Retain this exact draft');
   const fileInput = reviewDialog.querySelector('input[type=file]');
   Object.defineProperty(fileInput, 'files', { configurable: true, value: [new window.File(['test'], 'qa-smoke-v2.pdf', { type: 'application/pdf' })] });
+  fileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await reaches(() => [...reviewDialog.querySelectorAll('button')].some((button) => button.textContent === 'Upload file' && !button.disabled),
+    'Enable upload after file selection');
+  await reaches(() => button('Submit evidence revision')?.disabled, 'A selected file must be staged before submission');
   // JSDOM does not model a full native file chooser; submit the form event explicitly.
   fileInput.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await reaches(() => button('Retry upload')?.disabled, 'Unknown upload must block retry');
   assert.equal(server.uploadCount, 1);
   assert.equal(draft.value, 'Retain this exact draft');
-  button('Check uploaded files').click();
+  const check = button('Check uploaded files');
+  check.focus();
+  check.click();
   await reaches(() => button('Retry upload')?.disabled === false, 'Enable explicit retry only after list check');
+  assert.equal(document.activeElement, button('Retry upload'));
   assert.equal(server.uploadCount, 1);
   assert.equal(reviewDialog.querySelector('textarea[name=description]').value, 'Retain this exact draft');
   server.uploadOutcome = 'saved';
@@ -719,26 +922,35 @@ test('checking a saved upload publishes the same attachment read and clears the 
   await reaches(() => button('Upload or submit evidence'), 'Show the submit panel');
   button('Upload or submit evidence').click();
   const review = document.querySelector('dialog[open]');
-  await reaches(() => review.querySelector('textarea[name=description]'), 'Load the attachment list');
+  await reaches(() => review.querySelector('input[type=file]'), 'Load the attachment list');
   const draft = review.querySelector('textarea[name=description]');
   change(draft, 'Keep this draft through upload recovery');
   const input = review.querySelector('input[type=file]');
   Object.defineProperty(input, 'files', { value: [new window.File(['test-pdf'], 'qa-smoke-v2.pdf')] });
+  input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await reaches(() => [...review.querySelectorAll('button')].some((button) => button.textContent === 'Upload file' && !button.disabled),
+    'Enable upload after file selection');
+  await reaches(() => button('Submit evidence revision')?.disabled, 'A selected file must block submission');
   input.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await reaches(() => button('Retry upload')?.disabled, 'Prevent a duplicate while the response is unknown');
   assert.equal(server.staged.length, 1);
   const reads = server.stagedReads;
   const ready = deferred();
   server.holdStagedRead = ready.promise;
-  button('Check uploaded files').click();
+  const check = button('Check uploaded files');
+  check.focus();
+  check.click();
   await reaches(() => server.stagedReads === reads + 1, 'Wait for the explicit attachment read');
+  assert.match(check.closest('form').querySelector('[role=status]').textContent, /Working/);
   assert.equal(button('Retry upload').disabled, true);
-  assert.equal(review.querySelector('[href="/api/v1/files/staged-one"]'), null);
+  const stagedLink = `[href="/api/v1/files/${server.staged[0].id}"]`;
+  assert.equal(review.querySelector(stagedLink), null);
   ready.resolve();
-  await reaches(() => review.querySelector('[href="/api/v1/files/staged-one"]'), 'Render the checked file directly');
+  await reaches(() => review.querySelector(stagedLink), 'Render the checked file directly');
   assert.equal(server.stagedReads, reads + 1);
   assert.equal(server.uploadCount, 1);
   assert.equal(button('Retry upload'), undefined);
+  assert.match(document.activeElement.textContent, /A matching upload is already in the attachment list/);
   assert.equal(review.querySelector('input[type=file]').files.length, 0);
   assert.equal(draft.value, 'Keep this draft through upload recovery');
 });

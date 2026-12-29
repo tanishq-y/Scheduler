@@ -37,7 +37,7 @@ export async function send<T = void>(path: string, body?: object, method = 'POST
   return request<T>(path, { method, headers, body: formData ? body : body && JSON.stringify(body) });
 }
 
-export type Session = { email: string };
+export type Session = { email: string; userId: string };
 
 export function errorMessage(error: unknown) {
   return error instanceof ApiError ? error.message : 'Could not reach the server. Try again.';

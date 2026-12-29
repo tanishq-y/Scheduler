@@ -55,6 +55,11 @@ class BoardController {
         workflow.archiveBoard(actor.id(), board, body);
     }
 
+    @GetMapping("/boards/{board}/archive-impact")
+    BoardWorkflow.ArchiveImpact archiveImpact(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID board) {
+        return workflow.archiveImpact(actor.id(), board);
+    }
+
     @PostMapping("/boards/{board}/columns")
     @ResponseStatus(HttpStatus.CREATED)
     Column addColumn(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID board, @Valid @RequestBody ColumnInput body) {

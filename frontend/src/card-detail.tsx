@@ -1,21 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, send, writeRejected } from './api';
+import { accessLost, ApiError, send, writeRejected } from './api';
 import { ActionForm, field } from './forms';
 import { CardAttachments } from './attachments';
-import { CardGates } from './card-gates';
+import { CardGates, type GateList } from './card-gates';
 import { BoardHistory, HistoryAuthor } from './board-history';
-import { priorityText, type Activity, type Card, type Comment, type MoveCard, type Priority, type Snapshot } from './board-data';
-import { confirmDiscardEdits, EditConflict, useEditableRecord, useVersionedEdit } from './versioned-edit';
+import { blockerText, priorityText, type Activity, type Card, type Comment, type MoveCard, type Priority, type Snapshot } from './board-data';
+import { useData } from './use-data';
+import { confirmDiscardEdits, describeDiscardEdits, EditConflict, useEditableRecord, useNavigationGuard, useVersionedEdit } from './versioned-edit';
 
 export const priorities: Priority[] = ['LOW', 'NORMAL', 'HIGH', 'URGENT'];
 
-export function CardDetail({ id, snapshot, revision, onClose, onSave, refreshAfterSave, move, moving, openHandoff }: {
+export function CardDetail({ id, snapshot, revision, focusRequirements, onClose, onUnavailable, refreshAfterSave, move, moving, openHandoff }: {
   id: string;
   snapshot: Snapshot;
   revision: number;
   onClose: () => void;
-  onSave: () => Promise<void>;
-  refreshAfterSave: () => Promise<void>;
+  onUnavailable?: () => void;
+  focusRequirements: number;
+  refreshAfterSave: (message?: string) => Promise<void>;
   move: MoveCard;
   moving: boolean;
   openHandoff: (id: string, trigger: HTMLElement) => void;
@@ -23,11 +25,20 @@ export function CardDetail({ id, snapshot, revision, onClose, onSave, refreshAft
   const path = '/cards/' + id;
   const [refresh, setRefresh] = useState(0);
   const reload = () => setRefresh((value) => value + 1);
-  const { data: card, error, acceptSaved } = useEditableRecord<Card>(path, revision + refresh);
+  const { data: card, error, failure, acceptSaved } = useEditableRecord<Card>(path, revision + refresh);
+  const gates = useData<GateList>(card ? path + '/handoff-gates' : null, revision + refresh, 'state', true);
+  const blockers = gates?.data?.blockingCount ?? snapshot.gateSummaries?.[id]?.blockingCount ?? 0;
   const [history, setHistory] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
+  const canWrite = snapshot.canWrite && !!card && !card.archived;
 
   useEffect(() => { heading.current?.focus(); }, []);
+  const cardReady = !!card;
+  useEffect(() => {
+    if (focusRequirements && cardReady) document.getElementById('card-requirements')?.focus();
+  }, [focusRequirements, cardReady]);
+  const unavailable = !!card?.archived || accessLost(failure);
+  useEffect(() => { if (unavailable) onUnavailable?.(); }, [unavailable, onUnavailable]);
 
   return <section className="panel card-detail" aria-label="Card detail">
     <div className="board-heading">
@@ -39,37 +50,56 @@ export function CardDetail({ id, snapshot, revision, onClose, onSave, refreshAft
     {error && <p role="alert" className="error">{error}</p>}
     {!card && !error && <p role="status">Loading card…</p>}
     {card && <>
-      {snapshot.canWrite && !card.archived
-        ? <>
-          <CardEditor path={path} card={card} snapshot={snapshot} reload={reload}
-            acceptSaved={acceptSaved} refreshAfterSave={refreshAfterSave} />
-          <button type="button" className="text-button" onClick={reload}>Reload card</button>
-          <KeyboardMove key={card.version} card={card} snapshot={snapshot} move={move} moving={moving} />
-          <ActionForm className="inline-form" label="Archive card" confirmSubmit={() => confirmDiscardEdits(path)} action={async () => {
-            await send(path + '/archive', { expectedVersion: card.version });
-            onClose();
-            await onSave();
-          }} />
-        </>
-        : <div className="card-readonly">
-          {card.archived && <p className="muted">Archived</p>}
-          {card.description && <p>{card.description}</p>}
-          <p>{priorityText(card.priority)} priority{card.dueDate ? ' · Due ' + card.dueDate : ''}</p>
-          {card.assigneeId && <p>{snapshot.assignees.find((member) => member.id === card.assigneeId)?.email ?? 'Previous assignee'}</p>}
-          <p>{snapshot.labels.filter((label) => card.labelIds.includes(label.id)).map((label) => label.name).join(', ')}</p>
-        </div>}
-      <section className="card-discussion">
-        <CardAttachments path={path} canWrite={snapshot.canWrite && !card.archived} revision={revision} />
-        <CardGates path={path} revision={revision} canManage={snapshot.canManage}
-          canAttach={snapshot.canWrite && !card.archived && snapshot.columns.some((column) =>
-            column.id === card.columnId && column.category === 'TODO')} openHandoff={openHandoff} />
-        <CardComments path={path + '/comments'} canPost={snapshot.canWrite && !card.archived}
+      <nav className="card-section-links" aria-label="Card sections">
+        {canWrite && <button type="button" className="group-button" onClick={() => document.getElementById('card-move')?.focus()}>Move</button>}
+        <button type="button" className="group-button" onClick={() => document.getElementById('card-requirements')?.focus()}>Requirements</button>
+        <button type="button" className="group-button" onClick={() => document.getElementById('card-activity')?.focus()}>Activity</button>
+      </nav>
+      <div className="card-detail-layout">
+        <div className="card-workflow">
+          {canWrite && <section aria-labelledby="card-move">
+            <h3 id="card-move" tabIndex={-1}>Move card</h3>
+            <KeyboardMove key={card.version} card={card} snapshot={snapshot} move={move} moving={moving} blockers={blockers} />
+          </section>}
+          <CardGates path={path} cardTitle={card.title} result={gates} revision={revision + refresh} canManage={snapshot.canManage}
+            canAttach={canWrite && snapshot.columns.some((column) => column.id === card.columnId && column.category === 'TODO')}
+            openHandoff={openHandoff} refresh={() => { reload(); void refreshAfterSave(); }} />
+        </div>
+        <section aria-labelledby="card-fields-heading">
+          <h3 id="card-fields-heading">Details</h3>
+          {canWrite ? <>
+            <CardEditor path={path} card={card} snapshot={snapshot} reload={reload}
+              acceptSaved={acceptSaved} refreshAfterSave={refreshAfterSave} />
+            <div className="card-detail-actions">
+              <button type="button" className="action-control action-secondary" onClick={reload}>Reload card</button>
+              <ActionForm label="Archive card" emphasis="danger" submitDisabled={blockers > 0}
+                describeConfirmation={() => describeDiscardEdits(
+                  'Archive “' + card.title + '” on “' + snapshot.board.title + '”? It will disappear from the active board.', path)} action={async (data) => {
+                await send(path + '/archive', { expectedVersion: Number(field(data, 'expectedVersion')) });
+                onClose();
+                await refreshAfterSave('Card archived.');
+              }}><input type="hidden" name="expectedVersion" value={card.version} /></ActionForm>
+            </div>
+          </> : <div className="card-readonly">
+            {card.archived && <p className="muted">Archived</p>}
+            {card.description && <p>{card.description}</p>}
+            <p>{priorityText(card.priority)} priority{card.dueDate && <> · Due <time dateTime={card.dueDate}>{card.dueDate}</time></>}</p>
+            {card.assigneeId && <p>{snapshot.assignees.find((member) => member.id === card.assigneeId)?.email ?? 'Previous assignee'}</p>}
+            <p>{snapshot.labels.filter((label) => card.labelIds.includes(label.id)).map((label) => label.name).join(', ')}</p>
+          </div>}
+        </section>
+      </div>
+      <div className="card-discussion">
+        <CardAttachments path={path} canWrite={canWrite} revision={revision} />
+        <CardComments path={path + '/comments'} canPost={canWrite}
           version={revision + history} onChange={() => setHistory((value) => value + 1)} refreshAfterSave={refreshAfterSave} />
-        <h3>Card activity</h3>
-        <BoardHistory<Activity> path={path + '/activity'} version={revision + history} empty="No card activity yet." render={(entry) => <>
-          <p>{entry.summary}</p><HistoryAuthor name={entry.actor} at={entry.createdAt} />
-        </>} />
-      </section>
+        <section aria-labelledby="card-activity">
+          <h3 id="card-activity" tabIndex={-1}>Card activity</h3>
+          <BoardHistory<Activity> path={path + '/activity'} version={revision + history} empty="No card activity yet." render={(entry) => <>
+            <p>{entry.summary}</p><HistoryAuthor name={entry.actor} at={entry.createdAt} />
+          </>} />
+        </section>
+      </div>
     </>}
   </section>;
 }
@@ -85,7 +115,9 @@ function CardEditor({ path, card, snapshot, reload, acceptSaved, refreshAfterSav
 }) {
   const edit = useVersionedEdit(path, card, cardFields);
   const { values, change } = edit;
-  return <ActionForm label="Save card" submitDisabled={edit.conflict} action={async () => {
+  return <ActionForm label="Save card" submitDisabled={edit.conflict || !edit.dirty}
+    secondaryAction={edit.dirty && <button type="button" className="action-control action-secondary" onClick={edit.discard}>Discard edits</button>}
+    action={async () => {
     try {
       const saved = await send<Card>(path, {
         ...values, assigneeId: values.assigneeId || null, dueDate: values.dueDate || null,
@@ -130,7 +162,6 @@ function CardEditor({ path, card, snapshot, reload, acceptSaved, refreshAfterSav
       if (field === 'assigneeId') return value ? snapshot.assignees.find((member) => member.id === value)?.email ?? 'Previous assignee' : 'Unassigned';
       return field === 'priority' ? priorityText(value as Priority) : value;
     })} />}
-    {edit.dirty && <button type="button" className="text-button" onClick={edit.discard}>Discard edits</button>}
   </ActionForm>;
 }
 
@@ -138,6 +169,7 @@ function CardComments({ path, canPost, version, onChange, refreshAfterSave }: {
   path: string; canPost: boolean; version: number; onChange: () => void; refreshAfterSave: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState('');
+  useNavigationGuard(path, canPost ? draft || undefined : undefined);
   const [recent, setRecent] = useState<Comment[]>([]);
   const [check, setCheck] = useState<'needed' | 'checking' | 'review'>();
   const needsCheck = check === 'needed' || check === 'checking';
@@ -188,13 +220,24 @@ function CardComments({ path, canPost, version, onChange, refreshAfterSave }: {
   </>;
 }
 
-function KeyboardMove({ card, snapshot, move, moving }: { card: Card; snapshot: Snapshot; move: MoveCard; moving: boolean }) {
-  const [destination, setDestination] = useState(card.columnId);
-  return <ActionForm className="inline-form" label="Move card" disabled={moving} action={async (data) => {
+function KeyboardMove({ card, snapshot, move, moving, blockers }: {
+  card: Card; snapshot: Snapshot; move: MoveCard; moving: boolean; blockers: number;
+}) {
+  const [selected, setDestination] = useState(card.columnId);
+  const available = blockers ? snapshot.columns.filter((column) => column.category === 'TODO') : snapshot.columns;
+  const destination = available.some(({ id }) => id === selected) ? selected : available[0]?.id ?? '';
+  return <ActionForm className="inline-form" label="Move card" disabled={moving} submitDisabled={!destination} action={async (data) => {
     await move(card, destination, field(data, 'before') || null);
   }}>
-    <label>Move to column<select value={destination} disabled={moving} onChange={(event) => setDestination(event.target.value)}>
-      {snapshot.columns.map((column) => <option key={column.id} value={column.id}>{column.title}</option>)}
+    {!!blockers && <p id="card-move-requirements" className="muted">{blockerText(blockers)}{' '}
+      <button type="button" className="text-button" onClick={() => document.getElementById('card-requirements')?.focus()}>
+        View requirements
+      </button>
+    </p>}
+    <label>Move to column<select value={destination} disabled={moving} aria-describedby={blockers ? 'card-move-requirements' : undefined}
+      onChange={(event) => setDestination(event.target.value)}>
+      {snapshot.columns.map((column) => <option key={column.id} value={column.id}
+        disabled={blockers > 0 && column.category !== 'TODO'}>{column.title}</option>)}
     </select></label>
     <label>Position<select key={destination} name="before" defaultValue="" disabled={moving}>
       <option value="">End of column</option>

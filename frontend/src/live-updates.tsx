@@ -19,6 +19,7 @@ export function useLiveVersion(scope: LiveScope = 'state') {
 export function LiveUpdates({ children, onExpired }: { children: ReactNode; onExpired: () => void }) {
   const [version, setVersion] = useState({ state: 0, activity: 0, board: 0, access: 0 });
   const [status, setStatus] = useState<ConnectionStatus>(() => navigator.onLine ? 'Reconnecting' : 'Updates paused');
+  const [refreshNotice, setRefreshNotice] = useState('');
   const manualRefresh = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
@@ -30,6 +31,7 @@ export function LiveUpdates({ children, onExpired }: { children: ReactNode; onEx
     let openTimer: number | undefined;
     let verifyTimer: number | undefined;
     let verification: AbortController | undefined;
+    let refreshNoticeTimer: number | undefined;
     let attempts = 0;
     let disposed = false;
 
@@ -133,6 +135,9 @@ export function LiveUpdates({ children, onExpired }: { children: ReactNode; onEx
     }
 
     manualRefresh.current = () => {
+      window.clearTimeout(refreshNoticeTimer);
+      setRefreshNotice(navigator.onLine ? 'Checking for updates…' : 'You’re offline. Reconnect to refresh.');
+      refreshNoticeTimer = window.setTimeout(() => setRefreshNotice(''), 3000);
       if (!navigator.onLine) return;
       refresh('access');
       if (!source || attempts >= 3) online();
@@ -147,6 +152,7 @@ export function LiveUpdates({ children, onExpired }: { children: ReactNode; onEx
       window.removeEventListener('online', online);
       window.removeEventListener('offline', offline);
       window.clearTimeout(refreshTimer);
+      window.clearTimeout(refreshNoticeTimer);
     };
   }, [onExpired]);
 
@@ -158,6 +164,7 @@ export function LiveUpdates({ children, onExpired }: { children: ReactNode; onEx
             <span className="connection-status" data-connection={status} role="status">{status}</span>
             <button type="button" className="text-button" aria-label="Refresh live views"
               onClick={() => manualRefresh.current?.()}>Refresh</button>
+            <span className={refreshNotice ? 'muted' : 'visually-hidden'} role="status">{refreshNotice}</span>
           </div>
           {children}
         </versions.access.Provider>

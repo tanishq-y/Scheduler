@@ -79,7 +79,7 @@ class AccountLinks {
         verifyIssuer(invite.issuedBy(), workspace, invite.workspaceRole(), invite.boardId());
 
         if (actor != null && !invite.email().equals(actor.getUsername())) {
-            throw forbidden();
+            throw new ApiProblem(HttpStatus.FORBIDDEN, "INVITATION_ACCOUNT_MISMATCH", "Switch to the account that received this invitation.");
         }
         Optional<UUID> existing = jdbc.sql("SELECT id FROM users WHERE email_normalized = :email")
                 .param("email", invite.email()).query(UUID.class).optional();

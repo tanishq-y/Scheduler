@@ -108,17 +108,20 @@ class Directory {
     }
 
     @Transactional
-    void changeWorkspaceMember(UUID actor, UUID workspace, UUID member, WorkspaceRole role, MembershipStatus status) {
+    void changeWorkspaceMember(UUID actor, UUID workspace, UUID member, WorkspaceRole role, MembershipStatus status,
+            WorkspaceRole expectedRole, MembershipStatus expectedStatus) {
         policy.lockWorkspace(workspace);
         WorkspaceRole actorRole = policy.workspaceAdmin(actor, workspace);
-        WorkspaceRole current = jdbc.sql("""
-                SELECT role FROM workspace_memberships WHERE workspace_id = :workspace AND user_id = :member
-                """).param("workspace", workspace).param("member", member).query(WorkspaceRole.class)
+        MemberState saved = jdbc.sql("""
+                SELECT role, status FROM workspace_memberships WHERE workspace_id = :workspace AND user_id = :member
+                """).param("workspace", workspace).param("member", member).query(MemberState.class)
                 .optional().orElseThrow(() -> missing());
+        WorkspaceRole current = WorkspaceRole.valueOf(saved.role());
         if (current == WorkspaceRole.OWNER || role == WorkspaceRole.OWNER
                 || (actorRole != WorkspaceRole.OWNER && (current == WorkspaceRole.ADMIN || role == WorkspaceRole.ADMIN))) {
             throw forbidden();
         }
+        requireMemberState(saved, expectedRole, expectedStatus);
         if (status == MembershipStatus.SUSPENDED || role == WorkspaceRole.VIEWER) {
             preserveBoardAdmins(workspace, null, member);
         }
@@ -158,10 +161,18 @@ class Directory {
     }
 
     @Transactional
-    void changeBoardMember(UUID actor, UUID board, UUID member, BoardRole role, MembershipStatus status) {
+    void changeBoardMember(UUID actor, UUID board, UUID member, BoardRole role, MembershipStatus status,
+            BoardRole expectedRole, MembershipStatus expectedStatus) {
         UUID workspace = policy.boardWorkspace(board);
         policy.lockWorkspace(workspace);
         policy.boardAdmin(actor, board);
+        if (expectedRole != null || expectedStatus != null) {
+            MemberState saved = jdbc.sql("""
+                    SELECT role, status FROM board_memberships WHERE board_id = :board AND user_id = :member
+                    """).param("board", board).param("member", member).query(MemberState.class)
+                    .optional().orElseThrow(() -> missing());
+            requireMemberState(saved, expectedRole, expectedStatus);
+        }
         if (status == MembershipStatus.SUSPENDED || role != BoardRole.ADMIN) {
             preserveBoardAdmins(workspace, board, member);
         }
@@ -175,6 +186,13 @@ class Directory {
         }
         outbox.accountAccess(actor, member);
         outbox.board(actor, board, board, "BOARD_MEMBERSHIP_CHANGED");
+    }
+
+    private static void requireMemberState(MemberState saved, Enum<?> expectedRole, MembershipStatus expectedStatus) {
+        if ((expectedRole != null && !expectedRole.name().equals(saved.role()))
+                || (expectedStatus != null && expectedStatus != saved.status())) {
+            throw conflict("STALE_MEMBERSHIP", "This membership changed. Review the saved access before applying your edits.");
+        }
     }
 
     UUID activeWorkspaceMember(UUID workspace, String email) {
@@ -233,4 +251,5 @@ class Directory {
     record WorkspaceMember(UUID userId, String email, WorkspaceRole role, MembershipStatus status) {}
     record BoardMember(UUID userId, String email, BoardRole role, MembershipStatus status,
             boolean workspaceActive, WorkspaceRole workspaceRole) {}
+    private record MemberState(String role, MembershipStatus status) {}
 }

@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, get, send, type Session } from './api';
 import { ActionForm, field } from './forms';
 
-export function SignIn({ onSignedIn }: { onSignedIn: (session: Session) => void }) {
+export function SignIn({ onSignedIn, secondaryAction }: { onSignedIn: (session: Session) => void; secondaryAction?: ReactNode }) {
   return (
-    <ActionForm label="Sign in" action={async (data) => {
+    <ActionForm label="Sign in" secondaryAction={secondaryAction} action={async (data) => {
       await send('/session', new URLSearchParams({ email: field(data, 'email'), password: field(data, 'password') }));
       onSignedIn(await get<Session>('/session'));
     }}>
@@ -25,25 +25,38 @@ export function RequestReset() {
   );
 }
 
-export function AcceptInvite({ token, session, onSignedIn, onAccepted }: {
+export function AcceptInvite({ token, session, onSignedIn, onSwitchAccount, onAccepted }: {
   token: string;
   session: Session | null;
   onSignedIn: (session: Session) => void;
+  onSwitchAccount: () => Promise<void>;
   onAccepted: () => void;
 }) {
   const [existing, setExisting] = useState(false);
-  if (!token) {
-    return <p className="error" role="alert">Open the full invitation link from your email, or ask an admin to send a new one.</p>;
+  const [unavailable, setUnavailable] = useState(false);
+  const signInHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => { if (existing && !session) signInHeading.current?.focus(); }, [existing, session]);
+  if (!token || unavailable) {
+    return <p className="error" role="alert">{unavailable ? 'This invitation expired, was already used, or is invalid. Ask an administrator for a new invitation.'
+      : 'Open the full invitation link from your email, or ask an administrator for a new one.'}</p>;
   }
   if (!session && existing) {
     return <>
-      <p>Sign in using the email that received the invitation.</p>
-      <SignIn onSignedIn={onSignedIn} />
-      <button className="text-button" onClick={() => setExisting(false)}>Create an account</button>
+      <h2 ref={signInHeading} tabIndex={-1}>Sign in to accept this invitation</h2>
+      <p>Use the email that received the invitation.</p>
+      <SignIn onSignedIn={onSignedIn} secondaryAction={
+        <button type="button" className="action-control action-secondary" onClick={() => setExisting(false)}>Create an account</button>
+      } />
     </>;
   }
   return <>
-    <ActionForm label="Accept invitation" action={async (data) => {
+    <ActionForm label="Accept invitation" secondaryAction={session
+      ? <button type="button" className="action-control action-secondary" onClick={() => {
+        setExisting(true);
+        void onSwitchAccount();
+      }}>Switch account</button>
+      : <button type="button" className="action-control action-secondary" onClick={() => setExisting(true)}>I already have an account</button>}
+      action={async (data) => {
       try {
         await send('/invitations/accept', { token, password: session ? undefined : field(data, 'password') });
         onAccepted();
@@ -52,12 +65,18 @@ export function AcceptInvite({ token, session, onSignedIn, onAccepted }: {
           setExisting(true);
           return;
         }
+        if (error instanceof ApiError && error.code === 'LINK_UNAVAILABLE') {
+          setUnavailable(true);
+          return;
+        }
+        if (error instanceof ApiError && error.code === 'INVITATION_ACCOUNT_MISMATCH') {
+          throw new ApiError(error.status, error.code, 'This invitation is for a different account. Switch accounts to continue.');
+        }
         throw error;
       }
     }}>
       {session ? <p>Accepting as {session.email}</p> : <NewPassword />}
     </ActionForm>
-    {!session && <button className="text-button" onClick={() => setExisting(true)}>I already have an account</button>}
   </>;
 }
 

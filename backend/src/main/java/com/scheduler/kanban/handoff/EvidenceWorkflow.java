@@ -2,13 +2,11 @@ package com.scheduler.kanban.handoff;
 
 import static com.scheduler.kanban.api.ApiProblem.conflict;
 import static com.scheduler.kanban.api.ApiProblem.forbidden;
+import static com.scheduler.kanban.handoff.HandoffCommands.fingerprint;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
-import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import com.scheduler.kanban.handoff.Attachments.FileSummary;
@@ -51,8 +49,13 @@ class EvidenceWorkflow {
         Row handoff = access.find(id);
         Side side = access.sharedSide(actor, handoff);
         List<Revision> revisions = jdbc.sql("""
-                SELECT d.id, d.revision_number, d.submitted_by, u.email_normalized AS submitter, d.description, d.created_at
+                SELECT d.id, d.revision_number, d.submitted_by, u.email_normalized AS submitter, d.description, d.created_at,
+                    change.details AS change_reason
                 FROM delivery_revisions d JOIN users u ON u.id = d.submitted_by
+                LEFT JOIN LATERAL (
+                    SELECT a.details FROM handoff_activity a WHERE a.handoff_id = d.handoff_id AND a.delivery_revision_id = d.id
+                        AND a.action = 'EVIDENCE_CHANGES_REQUESTED' ORDER BY a.created_at DESC, a.id DESC LIMIT 1
+                ) change ON true
                 WHERE d.handoff_id = :handoff ORDER BY d.revision_number DESC
                 """).param("handoff", id).query(Revision.class).list();
         Acceptance acceptance = jdbc.sql("""
@@ -63,13 +66,14 @@ class EvidenceWorkflow {
                 && !revisions.getFirst().submittedBy().equals(actor);
         return new Evidence(handoff.currentDeliveryId(), acceptance, canApprove, revisions.stream()
                 .map(revision -> new Delivery(revision.id(), revision.revisionNumber(), revision.submitter(),
-                        revision.description(), revision.createdAt(), files.deliveryFiles(revision.id()))).toList());
+                        revision.description(), revision.createdAt(), files.deliveryFiles(revision.id()), revision.changeReason())).toList());
     }
 
     Result submit(UUID actor, UUID id, UUID key, Submission input) {
         Row handoff = access.lock(id);
         if (access.sharedSide(actor, handoff) != Side.FULFILLER) throw forbidden();
-        List<UUID> attachments = input.attachmentIds() == null ? List.of() : input.attachmentIds().stream().sorted().toList();
+        List<UUID> attachments = input.attachmentIds() == null ? List.of()
+                : input.attachmentIds().stream().sorted(java.util.Comparator.comparing(UUID::toString)).toList();
         String fingerprint = fingerprint(id + "/" + input.expectedVersion() + "/" + attachments + "/" + input.description().strip());
         var replay = commands.replay(handoff, actor, "EVIDENCE_SUBMIT", key, fingerprint);
         if (replay.isPresent()) return new Result(replay.get());
@@ -112,12 +116,21 @@ class EvidenceWorkflow {
         requireRequester(actor, handoff);
         UUID delivery = decision.deliveryId();
         String fingerprint = id + "/" + delivery;
+        if (decision.expectedProposalId() != null || decision.expectedVersion() != null) {
+            fingerprint += "/" + decision.expectedProposalId() + "/" + decision.expectedVersion();
+        }
         var replay = commands.replay(handoff, actor, "EVIDENCE_APPROVE", key, fingerprint);
         if (replay.isPresent()) return new Result(replay.get());
         requireCurrent(handoff, delivery);
         UUID submitter = jdbc.sql("SELECT submitted_by FROM delivery_revisions WHERE id = :id")
                 .param("id", delivery).query(UUID.class).single();
         if (submitter.equals(actor)) throw forbidden();
+        UUID pending = jdbc.sql("SELECT id FROM deadline_proposals WHERE handoff_id = :id AND status = 'PENDING'")
+                .param("id", id).query(UUID.class).optional().orElse(null);
+        if (!Objects.equals(decision.expectedProposalId(), pending)) {
+            throw conflict("STALE_PROPOSAL", "The deadline proposal changed. Review it before confirming approval again.");
+        }
+        if (decision.expectedVersion() != null) access.version(handoff, decision.expectedVersion());
         jdbc.sql("""
                 INSERT INTO handoff_acceptances (handoff_id, delivery_revision_id, approved_by)
                 VALUES (:handoff, :delivery, :actor)
@@ -127,7 +140,7 @@ class EvidenceWorkflow {
                 UPDATE handoffs SET status = 'ACCEPTED', closed_at = clock_timestamp(),
                     version = version + 1, updated_at = clock_timestamp() WHERE id = :handoff
                 """).param("handoff", id).update();
-        event(id, actor, delivery, "EVIDENCE_APPROVED", null);
+        event(id, actor, delivery, "EVIDENCE_APPROVED", null, pending);
         outbox.handoff(actor, id, delivery, "EVIDENCE_APPROVED", handoff.version() + 1);
         outbox.gatedCards(actor, id);
         commands.record(handoff, actor, "EVIDENCE_APPROVE", key, fingerprint, delivery);
@@ -148,30 +161,26 @@ class EvidenceWorkflow {
     }
 
     private void event(UUID handoff, UUID actor, UUID delivery, String action, String details) {
-        jdbc.sql("""
-                INSERT INTO handoff_activity (id, handoff_id, actor_id, action, delivery_revision_id, details)
-                VALUES (:id, :handoff, :actor, :action, :delivery, :details)
-                """).param("id", UUID.randomUUID()).param("handoff", handoff).param("actor", actor)
-                .param("action", action).param("delivery", delivery).param("details", details).update();
+        event(handoff, actor, delivery, action, details, null);
     }
 
-    private String fingerprint(String value) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException unavailable) {
-            throw new IllegalStateException(unavailable);
-        }
+    private void event(UUID handoff, UUID actor, UUID delivery, String action, String details, UUID proposal) {
+        jdbc.sql("""
+                INSERT INTO handoff_activity (id, handoff_id, actor_id, action, delivery_revision_id, details, proposal_id)
+                VALUES (:id, :handoff, :actor, :action, :delivery, :details, :proposal)
+                """).param("id", UUID.randomUUID()).param("handoff", handoff).param("actor", actor)
+                .param("action", action).param("delivery", delivery).param("details", details).param("proposal", proposal).update();
     }
 
     record Submission(@NotBlank @Size(max = 5000) String description, @NotNull @PositiveOrZero Long expectedVersion,
             @Size(max = Attachments.MAX_BUNDLE) List<@NotNull UUID> attachmentIds) {}
-    record Decision(@NotNull UUID deliveryId) {}
+    record Decision(@NotNull UUID deliveryId, UUID expectedProposalId, @PositiveOrZero Long expectedVersion) {}
     record ChangeRequest(@NotNull UUID deliveryId, @NotBlank @Size(max = 1000) String reason) {}
     record Result(UUID id) {}
     record Evidence(UUID currentDeliveryId, Acceptance acceptance, boolean canApprove, List<Delivery> revisions) {}
     record Delivery(UUID id, int revisionNumber, String submitter, String description, OffsetDateTime createdAt,
-            List<FileSummary> files) {}
+            List<FileSummary> files, String changeReason) {}
     record Acceptance(UUID deliveryRevisionId, String approver, OffsetDateTime createdAt) {}
     private record Revision(UUID id, int revisionNumber, UUID submittedBy, String submitter, String description,
-            OffsetDateTime createdAt) {}
+            OffsetDateTime createdAt, String changeReason) {}
 }

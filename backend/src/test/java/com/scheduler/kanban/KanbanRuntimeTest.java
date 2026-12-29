@@ -136,6 +136,10 @@ class KanbanRuntimeTest {
             assertThat(engineer.send("POST", engineeringPath + "/members",
                     Map.of("email", "ravi@example.test", "role", "ADMIN")).statusCode()).isEqualTo(201);
             assertThat(owner.send("PATCH", membership, Map.of("role", "VIEWER", "status", "ACTIVE")).statusCode()).isEqualTo(204);
+            var stale = owner.send("PATCH", membership, Map.of("role", "MEMBER", "status", "SUSPENDED",
+                    "expectedRole", "MEMBER", "expectedStatus", "ACTIVE"));
+            assertThat(stale.statusCode()).isEqualTo(409);
+            assertThat(json.readTree(stale.body()).path("code").asText()).isEqualTo("STALE_MEMBERSHIP");
             assertThat(engineer.status(engineeringPath)).isEqualTo(200);
             assertThat(engineer.status(engineeringPath + "/members")).isEqualTo(403);
             assertThat(owner.send("PATCH", membership, Map.of("role", "MEMBER", "status", "SUSPENDED")).statusCode()).isEqualTo(204);
@@ -411,9 +415,10 @@ class KanbanRuntimeTest {
                     .isEqualTo("Share the QA summary and known regressions.");
 
             var headers = Map.of("Idempotency-Key", UUID.randomUUID().toString());
-            var published = engineering.send("POST", handoff + "/publish", Map.of("expectedVersion", 1), headers);
+            var publication = publication(engineering, draft, null, List.of());
+            var published = engineering.send("POST", handoff + "/publish", publication, headers);
             assertThat(published.statusCode()).isEqualTo(200);
-            assertThat(engineering.send("POST", handoff + "/publish", Map.of("expectedVersion", 1), headers).body())
+            assertThat(engineering.send("POST", handoff + "/publish", publication, headers).body())
                     .isEqualTo(published.body());
             assertThat(engineering.send("POST", handoff + "/publish", Map.of("expectedVersion", 0), headers).statusCode()).isEqualTo(409);
             assertThat(jdbc.sql("SELECT count(*) FROM deadline_proposals WHERE handoff_id = :handoff")
@@ -443,6 +448,11 @@ class KanbanRuntimeTest {
             String fridayProposal = read(qa, handoff).path("pending").path("id").asText();
             assertThat(decide(engineering, fridayProposal, "accept")).isEqualTo(204);
             assertThat(read(qa, handoff).path("status").asText()).isEqualTo("IN_PROGRESS");
+            assertThat(propose(qa, handoff, monday, version(qa, handoff))).isEqualTo(204);
+            var bothTasks = read(qa, inbox + "NEEDS_YOU").path("items").path(0);
+            assertThat(bothTasks.path("yourEvidenceAction").asBoolean()).isTrue();
+            assertThat(bothTasks.path("yourDeadlineAction").asBoolean()).isFalse();
+            assertThat(bothTasks.path("deadlineActor").asText()).isEqualTo("dev@example.test");
 
             assertThat(propose(engineering, handoff, "2027-01-16T11:30:00Z", version(engineering, handoff))).isEqualTo(204);
             String stale = read(qa, handoff).path("pending").path("id").asText();
@@ -462,7 +472,12 @@ class KanbanRuntimeTest {
             assertThat(decide(qa, mondayProposal, "accept")).isEqualTo(403);
             assertThat(decide(engineering, mondayProposal, "accept")).isEqualTo(204);
             assertThat(read(qa, handoff).path("committed").path("deadline").asText()).isEqualTo(monday);
-            assertThat(qa.send("POST", handoff + "/messages", Map.of("body", "The scoped QA summary will follow.")).statusCode()).isEqualTo(204);
+            var messageCommand = commandKey();
+            var message = Map.of("body", "The scoped QA summary will follow.");
+            assertThat(qa.send("POST", handoff + "/messages", message, messageCommand).statusCode()).isEqualTo(204);
+            assertThat(qa.send("POST", handoff + "/messages", message, messageCommand).statusCode()).isEqualTo(204);
+            assertThat(qa.send("POST", handoff + "/messages", Map.of("body", "Different content"), messageCommand).statusCode()).isEqualTo(409);
+            assertThat(countFor("handoff_messages", handoff)).isEqualTo(1);
             assertThat(engineering.get(handoff + "/history").body()).contains("The scoped QA summary will follow.")
                     .doesNotContain("Internal-only build notes", source, target, privateCard);
             assertThat(recovery.status(handoff + "/history")).isEqualTo(404);
@@ -479,10 +494,10 @@ class KanbanRuntimeTest {
             assertThat(read(qa, inbox + "WAITING").path("items").size()).isZero();
             assertThat(read(engineering, routes).valueStream().filter(item -> item.path("id").asText().equals(route))
                     .findFirst().orElseThrow().path("activeCoordinatorEmail").isNull()).isTrue();
-            var unavailable = engineering.send("POST", "/handoffs/" + another + "/publish", Map.of("expectedVersion", 0),
+            var unavailable = engineering.send("POST", "/handoffs/" + another + "/publish", publication(engineering, another, null, List.of()),
                     Map.of("Idempotency-Key", UUID.randomUUID().toString()));
             assertThat(unavailable.statusCode()).isEqualTo(409);
-            assertThat(json.readTree(unavailable.body()).path("code").asText()).isEqualTo("INELIGIBLE_COORDINATOR");
+            assertThat(json.readTree(unavailable.body()).path("code").asText()).isEqualTo("ROUTE_UNAVAILABLE");
             assertThat(read(engineering, "/handoff-drafts/" + another).path("version").asLong()).isZero();
             assertThat(engineering.send("PATCH", targetPath + "/handoff-participants/" + draft,
                     Map.of("userId", nila, "expectedVersion", version(engineering, handoff))).statusCode()).isEqualTo(204);
@@ -562,9 +577,17 @@ class KanbanRuntimeTest {
 
             String evidence = handoff + "/evidence";
             Map<String, Object> foreign = submission(qa, handoff, "Foreign file", privateFile);
-            assertThat(qa.send("POST", evidence, foreign, commandKey()).statusCode()).isEqualTo(422);
+            assertThat(qa.send("POST", evidence, foreign, commandKey()).body()).contains("EVIDENCE_FILES_CHANGED");
             String stage = uploaded(qa, evidence + "/attachments", "qa-v1.pdf", syntheticPdf("QA report v1"));
             assertThat(engineer.status("/files/" + stage)).isEqualTo(404);
+            assertThat(qa.send("POST", evidence, submission(qa, handoff, "Missing staged file"), commandKey()).body())
+                    .contains("EVIDENCE_FILES_CHANGED");
+            String expiring = uploaded(qa, evidence + "/attachments", "expiring.pdf", syntheticPdf("Expired evidence"));
+            var reviewedFiles = submission(qa, handoff, "Includes an expiring file", stage, expiring);
+            jdbc.sql("UPDATE files SET expires_at = clock_timestamp() - interval '1 second' WHERE id = :id")
+                    .param("id", UUID.fromString(expiring)).update();
+            assertThat(qa.send("POST", evidence, reviewedFiles, commandKey()).body()).contains("EVIDENCE_FILES_CHANGED");
+            assertThat(read(qa, evidence).path("revisions").isEmpty()).isTrue();
             Map<String, Object> first = submission(qa, handoff, "Report v1", stage);
             Map<String, String> submitKey = commandKey();
             String v1 = responseId(qa.send("POST", evidence, first, submitKey), 201);
@@ -573,6 +596,7 @@ class KanbanRuntimeTest {
             assertThat(qa.send("POST", evidence + "/approve", Map.of("deliveryId", v1), commandKey()).statusCode()).isEqualTo(403);
             assertThat(engineer.send("POST", evidence + "/request-changes",
                     Map.of("deliveryId", v1, "reason", "Add regression results")).statusCode()).isEqualTo(204);
+            assertThat(read(qa, evidence).path("revisions").path(0).path("changeReason").asText()).isEqualTo("Add regression results");
             assertThat(engineer.send("POST", evidence + "/approve", Map.of("deliveryId", v1), commandKey()).statusCode()).isEqualTo(409);
 
             String stage2 = uploaded(qa, evidence + "/attachments", "qa-v2.pdf", syntheticPdf("QA report v2"));
@@ -583,10 +607,21 @@ class KanbanRuntimeTest {
             assertThat(read(engineer, evidence).path("revisions").path(1).path("files").path(0).path("id").asText())
                     .isEqualTo(stage);
             assertThat(qa.send("DELETE", handoff + "/staged-files/" + stage, null).statusCode()).isEqualTo(404);
+            long beforeProposal = version(engineer, handoff);
+            assertThat(propose(engineer, handoff, "2030-01-12T11:30:00Z", beforeProposal)).isEqualTo(204);
+            assertThat(engineer.send("POST", evidence + "/approve", Map.of("deliveryId", v2, "expectedVersion", beforeProposal), commandKey())
+                    .body()).contains("STALE_PROPOSAL");
+            var review = read(engineer, handoff);
+            var inboxItem = read(engineer, "/workspaces/" + review.path("workspaceId").asText() + "/handoffs?group=NEEDS_YOU")
+                    .path("items").path(0);
+            assertThat(inboxItem.path("yourEvidenceAction").asBoolean()).isTrue();
+            assertThat(inboxItem.path("yourDeadlineAction").asBoolean()).isFalse();
+            var approval = Map.of("deliveryId", v2, "expectedProposalId", review.path("pending").path("id").asText(),
+                    "expectedVersion", review.path("version").asLong());
             Map<String, String> approveKey = commandKey();
             try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-                var a = executor.submit(() -> engineer.send("POST", evidence + "/approve", Map.of("deliveryId", v2), approveKey));
-                var b = executor.submit(() -> engineer.send("POST", evidence + "/approve", Map.of("deliveryId", v2), approveKey));
+                var a = executor.submit(() -> engineer.send("POST", evidence + "/approve", approval, approveKey));
+                var b = executor.submit(() -> engineer.send("POST", evidence + "/approve", approval, approveKey));
                 assertThat(responseId(a.get(15, TimeUnit.SECONDS), 200)).isEqualTo(v2);
                 assertThat(responseId(b.get(15, TimeUnit.SECONDS), 200)).isEqualTo(v2);
             }
@@ -594,6 +629,8 @@ class KanbanRuntimeTest {
                     .contains("IDEMPOTENCY_CONFLICT");
             assertThat(countFor("handoff_acceptances", handoff)).isEqualTo(1);
             assertThat(approvalEvents(handoff)).isEqualTo(1);
+            assertThat(read(engineer, handoff + "/history").path("items").path(0).path("proposalRevision").asInt())
+                    .isEqualTo(review.path("pending").path("revision").asInt());
             assertThat(read(engineer, evidence).path("acceptance").path("deliveryRevisionId").asText()).isEqualTo(v2);
             assertThat(move(engineer, card, fixture.active())).isEqualTo(204);
 
@@ -659,6 +696,18 @@ class KanbanRuntimeTest {
             String gatePath = card + "/handoff-gates/" + review.path("id").asText();
             String replacement = publishAndAgree(engineer, qa, newDraft(engineer, fixture, "Replacement"), null, List.of());
             String replacementId = replacement.substring(replacement.lastIndexOf('/') + 1);
+            String candidates = card + "/handoff-gates/candidates";
+            var attach = read(engineer, candidates).valueStream().toList();
+            assertThat(attach).hasSize(1);
+            assertThat(attach.getFirst().path("id").asText()).isEqualTo(replacementId);
+            assertThat(attach.getFirst().path("title").asText()).isEqualTo("Replacement");
+            assertThat(qa.status(candidates)).isEqualTo(404);
+            String replacing = candidates + "?replacing=" + review.path("id").asText();
+            assertThat(engineer.status(replacing)).isEqualTo(403);
+            var eligibleReplacements = read(admin, replacing).valueStream().toList();
+            assertThat(eligibleReplacements).hasSize(1);
+            assertThat(eligibleReplacements.getFirst().path("id").asText()).isEqualTo(replacementId);
+            assertThat(eligibleReplacements.getFirst().path("title").isNull()).isTrue();
             var replace = Map.of("handoffId", replacementId, "reason", "Use the current QA path");
             assertThat(engineer.send("POST", gatePath + "/replace", replace).statusCode()).isEqualTo(403);
             assertThat(admin.send("POST", gatePath + "/replace", replace).statusCode()).isEqualTo(204);
@@ -740,7 +789,7 @@ class KanbanRuntimeTest {
                 String id = newDraft(engineer, fixture, "Week 6 shared review");
                 String handoff = "/handoffs/" + id;
                 String published = responseId(engineer.send("POST", handoff + "/publish",
-                        Map.of("expectedVersion", version(engineer, "/handoff-drafts/" + id)), commandKey()), 200);
+                        publication(engineer, id, null, List.of()), commandKey()), 200);
                 assertThat(published).isEqualTo(id);
                 UUID publication = outboxEvent("HANDOFF_PUBLISHED", UUID.fromString(id));
                 assertThat(qaStream.waitFor(publication, 5000)).isEqualTo("handoff");
@@ -961,14 +1010,21 @@ class KanbanRuntimeTest {
     }
 
     private String publishAndAgree(Browser engineer, Browser qa, String draft, String card, List<String> files) throws Exception {
-        Map<String, Object> body = new HashMap<>();
-        body.put("expectedVersion", version(engineer, "/handoff-drafts/" + draft));
-        body.put("attachmentIds", files);
-        if (card != null) body.put("cardId", card.substring("/cards/".length()));
         String handoff = "/handoffs/" + draft;
-        assertThat(responseId(engineer.send("POST", handoff + "/publish", body, commandKey()), 200)).isEqualTo(draft);
+        assertThat(responseId(engineer.send("POST", handoff + "/publish", publication(engineer, draft, card, files), commandKey()), 200)).isEqualTo(draft);
         assertThat(decide(qa, read(qa, handoff).path("pending").path("id").asText(), "accept")).isEqualTo(204);
         return handoff;
+    }
+
+    private Map<String, Object> publication(Browser requester, String draft, String card, List<String> files) throws Exception {
+        var preview = read(requester, "/handoff-drafts/" + draft);
+        Map<String, Object> body = new HashMap<>();
+        body.put("expectedVersion", preview.path("version").asLong());
+        body.put("expectedRouteVersion", preview.path("routeVersion").asLong());
+        body.put("standalone", card == null);
+        body.put("attachmentIds", files);
+        if (card != null) body.put("cardId", card.substring("/cards/".length()));
+        return body;
     }
 
     private Map<String, Object> submission(Browser qa, String handoff, String description, String... ids) throws Exception {
