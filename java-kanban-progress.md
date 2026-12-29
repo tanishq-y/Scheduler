@@ -533,3 +533,16 @@ The checks covered the exact evidence bundle and lost receipts, a failed board r
 Verified in Chrome on 29 December 2026 against the isolated `scheduler-iris-review` Docker Compose stack. The rebuild served `index-ufG5H2O2.js` and `index-B7eBK818.css`, and readiness returned `UP`. Frontend type checking, all 32 frontend tests, and all 19 backend tests passed. [P2 verification results](docs/iris-relay-second-audit.md#p2-verification-in-docker-compose)
 
 The checks covered invitation account switching and grants, mobile and tablet reflow from 320 to 1025 pixels, private requirements and their explicit resolutions, nested confirmation focus, evidence revision history, lost or offline message recovery, notification destinations and focus, admin eligibility, and a successful maintenance write followed by a failed refresh. Mobile taps, reduced motion, and the layout equivalent of 200% zoom were tested in Chrome. Physical device and spoken screen-reader checks remain separate.
+
+### Second audit production deployment
+
+On 30 December 2026 IST, `f70b2d6` was pushed to `main`. GitHub CI passed. Vercel and Railway both deployed the release, served byte-identical JavaScript and CSS, and passed the readiness and API-forwarding checks. The public Chrome checks passed for sign-in and password-reset focus and invalid-invitation guidance. The authenticated live smoke passed with synthetic accounts and records. [Release verification](docs/iris-relay-second-audit.md#hosted-release-verification) · [Live Scheduler](https://scheduler-vv2f.vercel.app/)
+
+| Asset | Production SHA-256 from Vercel and Railway |
+| --- | --- |
+| `index-ufG5H2O2.js` | `78720a7891d34e39b3870df9d989612f6446c9f0751f2cca6ab27b9a9afac429` |
+| `index-B7eBK818.css` | `5fab219181691b3a427999d1f756bab1dde36db8a75bc9c89b180fdbf5a7ffc2` |
+
+Chrome verified draft protection, the selected card and reviewed route, an archive blocked by open work, v2 upload and authorized download, the proposal effect in approval, manual movement, read-only notification navigation, and the responsive layout. A retried shared message appeared once. A second card remained blocked by a private requirement after approval and cleared only after an explicit waiver. The main verified handoff and card were `0be4489a-12a8-4299-a300-89a0aa188353` and `f2321151-895b-473e-8aab-f66628e4d16f`. [Live smoke details](docs/iris-relay-second-audit.md#hosted-release-verification)
+
+The commit status includes a failed check from the separate `schedulernew` Vercel project. Its build log pointed to `SCHEDULER_BACKEND_URL`. The canonical project and Railway both reported successful deployments. [GitHub CI](https://github.com/tanishq-y/Scheduler/actions/runs/52586301526/job/162715961022) · [Separate Vercel build](https://vercel.com/personal-3d59/schedulernew/7tr6ynS1ekHLxip221cg7oqyVtsF)

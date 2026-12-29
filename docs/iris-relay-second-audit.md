@@ -107,6 +107,24 @@ The isolated `scheduler-iris-review` Compose stack served the rebuilt applicatio
 
 Physical touch, the device’s on-screen keyboard, and spoken screen-reader output remain hands-on checks. Label rename and deletion and archive restoration remain product decisions.
 
+### Hosted release verification
+
+On 30 December 2026 IST, `f70b2d6` reached GitHub `main` and deployed to both production hosts. GitHub's `CI / verify` job passed. The live Vercel app and Railway served byte-identical `index-ufG5H2O2.js` and `index-B7eBK818.css` assets, matching the locally verified build names. Railway returned `200 UP`, and the signed-out session request through Vercel returned `401 SIGN_IN_REQUIRED`. [Release commit](https://github.com/tanishq-y/Scheduler/commit/f70b2d641f00d33ed3ffcc32d9aa7b71b5dc0854) · [GitHub CI](https://github.com/tanishq-y/Scheduler/actions/runs/52586301526/job/162715961022) · [Vercel deployment](https://vercel.com/personal-3d59/scheduler-vv2f/4GNC2RkrLnWR67irdU8BHpoTdoph) · [Railway deployment](https://railway.com/project/08a4ced3-2caf-44f2-a29d-9884a9bae74a/service/39765d35-b6e1-4341-8a7d-5b3ee404cae3?id=e6ccf148-c884-40d9-8be0-d1ff8de077f9&environmentId=b4e424d4-c6c3-4363-b685-857cfa6ccf1e)
+
+The live browser moved focus to the reset heading and back to the sign-in heading. A synthetic invalid invitation displayed instructions to request a replacement. The authenticated checks used dedicated test accounts and labeled synthetic records. [Live Scheduler](https://scheduler-vv2f.vercel.app/)
+
+| Live smoke check | Observed result |
+| --- | --- |
+| Draft, publication, and archive guard | Cancelling collapse kept the draft. A stale route version was rejected. Publication attached the selected card and kept the source board private. An early move failed, and archiving the disposable source board failed while its handoff was open. |
+| Evidence and approval | A text-only v1 was followed by a change request and one v2 containing the exact staged PNG. A selected file blocked submission until staged. Escape closed only the file-removal prompt. The authorized download matched its original bytes and a viewer received `404`. |
+| Parallel actions and manual move | **Needs you** showed the evidence decision and named the other participant for the deadline decision. A newer proposal invalidated the old confirmation. Approval recorded v2 and the affected proposal. The card stayed in To do until a separate move to In progress persisted. |
+| Two requesters and member controls | An accepted visible handoff left the private second requirement blocking movement. The card opened **Requirements** without exposing the second handoff title. An explicit waiver cleared the remaining blocker. Member controls named their account and board. |
+| Messages, notifications, and maintenance | Replaying the same message command left one history row. A read-only account opened its card from Notifications and Back restored focus. Adding a column created one column. The workspace navigation held at 402 and 769 pixels. |
+
+The main synthetic handoff was `0be4489a-12a8-4299-a300-89a0aa188353` on card `f2321151-895b-473e-8aab-f66628e4d16f`. The two-requester check used card `c3fb4315-28ce-42f7-97b9-2c6539f99344`. Deliberate connection faults, simulated lost replies, and the full device-width matrix were verified in Docker Compose.
+
+The separate `schedulernew` Vercel project reported a failed build because `SCHEDULER_BACKEND_URL` was missing or invalid. The canonical `scheduler-vv2f` deployment passed, and its API forwarding worked. [Separate Vercel build](https://vercel.com/personal-3d59/schedulernew/7tr6ynS1ekHLxip221cg7oqyVtsF)
+
 ## Product prototypes and pilot
 
 1. **Recipient preview.** Show the shared title, brief, requester identity disclosure, proposed date and reason, and selected file copies together. Put the route alias and private card requirement outside the preview. Compare the result with an actual receiving account. Source aliases already protect destination board identity and coordinator email. Verify that the preview preserves that boundary when a route changes. [Preview](../frontend/src/handoff-drafts.tsx#L87) · [Privacy tests](../backend/src/test/java/com/scheduler/kanban/KanbanRuntimeTest.java#L393)
