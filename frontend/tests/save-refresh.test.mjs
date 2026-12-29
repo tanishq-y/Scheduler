@@ -955,6 +955,21 @@ test('checking a saved upload publishes the same attachment read and clears the 
   assert.equal(draft.value, 'Keep this draft through upload recovery');
 });
 
+test('change-request actions put the submit button before Cancel in keyboard order', async t => {
+  const { document, server, button, reaches, incoming } = await start(t);
+  reviewFixture(server);
+  incoming('board');
+  await reaches(() => button('Open handoff review'), 'The review link should appear');
+  button('Open handoff review').click();
+  await reaches(() => button('Request changes'), 'Show the evidence review actions');
+  button('Request changes').click();
+  await reaches(() => button('Send change request'), 'Show the change-request form');
+  const form = button('Send change request').form;
+  assert.deepEqual([...form.querySelectorAll('button')].map(control => control.textContent), ['Send change request', 'Cancel']);
+  form.querySelector('button[type=button]').click();
+  await reaches(() => document.activeElement === button('Request changes'), 'Cancel returns focus to Request changes');
+});
+
 test('approval refuses a superseded UUID and checks a lost approval receipt without repeating the write', async t => {
   const { server, button, text, reaches, incoming } = await start(t);
   reviewFixture(server);

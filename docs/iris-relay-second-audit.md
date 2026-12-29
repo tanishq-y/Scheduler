@@ -125,6 +125,44 @@ The main synthetic handoff was `0be4489a-12a8-4299-a300-89a0aa188353` on card `f
 
 The separate `schedulernew` Vercel project reported a failed build because `SCHEDULER_BACKEND_URL` was missing or invalid. The canonical `scheduler-vv2f` deployment passed, and its API forwarding worked. [Separate Vercel build](https://vercel.com/personal-3d59/schedulernew/7tr6ynS1ekHLxip221cg7oqyVtsF)
 
+### Live accessibility follow-up
+
+The hands-on checks use the synthetic card **Phone and screen reader check 2026-12-29 19:21** in **Release Pilot**. It starts blocked with v2 awaiting approval, v1 in history, an agreed deadline, and a different pending proposal. `accessibility-sample.png` is the download name on both revisions. Use Asha for evidence review and Ravi for the file picker. [Test board](https://scheduler-vv2f.vercel.app/?view=boards&workspace=e4c9c6e2-f204-31bc-b6b7-59c3697c1e1f&board=bdfb83f9-af87-4fb8-a52a-e06cee6e11cb) · [Direct review](https://scheduler-vv2f.vercel.app/?view=handoffs&workspace=e4c9c6e2-f204-31bc-b6b7-59c3697c1e1f&handoff=4177dfb5-018c-4990-895e-dcb38c2c2638) · [Notifications](https://scheduler-vv2f.vercel.app/?view=notifications&workspace=e4c9c6e2-f204-31bc-b6b7-59c3697c1e1f)
+
+On 30 December 2026 IST, live Chrome keyboard checks confirmed initial focus on the review heading, followed by **Back** and **Refresh handoff**, with a visible focus outline. The review kept focus away from background app controls and **Back** restored the opening card action. The accessibility tree distinguished the same-name v1 and v2 files, the agreed and pending dates, and the approval consequences. Escape dismissed the file-removal confirmation and returned focus to **Remove file**. A notification opened the named card for a read-only viewer, and browser Back restored the notification action. At 390 × 844, emulated taps opened and closed the review, and **Back**, **Refresh handoff**, and **Earlier evidence revisions** each measured 44 pixels high.
+
+**Live finding.** At 320 × 420 and 1280 × 900, Tab from **Reason for changes** reached **Cancel** before **Send change request**, while the buttons appeared in the opposite order.
+
+**Fix verified in Docker Compose.** On 30 December 2026 IST, the rebuilt local stack served `index-CsZ27TAI.js` and returned `UP`. Chrome confirmed **Reason for changes → Send change request → Cancel** at both viewport sizes. Shift+Tab reversed that order, and the buttons stayed in the same visible row. Declining the discard prompt kept the typed reason. Cancelling returned focus to **Request changes**. The approval confirmation also reached **Cancel** after **Confirm approval** and restored focus on cancellation. The check left both decisions unsubmitted. Type checking, the frontend build, and all 33 frontend tests passed. [Progress log](../java-kanban-progress.md#change-request-keyboard-order)
+
+Physical touch, the native on-screen keyboard, and spoken output still need hands-on confirmation.
+
+#### Physical phone checks
+
+Use Safari on iPhone or Chrome on Android. Start with the screen reader off and hold the phone in portrait.
+
+1. Sign in as Asha and open the test board. Find the test card, tap **Open handoff review**, and tap **Back**. Check that the review opens on one tap, the board and review fit without a page-wide horizontal scroll, and **Back** returns to the board.
+2. Reopen the review and tap **Request changes**. Tap **Reason for changes**, type `phone keyboard check`, and scroll within the review to reach **Cancel** and **Send change request**. Check whether the native keyboard hides the field or controls. Dismiss the keyboard and confirm the text is still present. Use **Cancel** and accept the discard prompt. Repeat the keyboard step in landscape if rotation is available.
+3. Tap **Approve v2**. Read the current revision, agreed deadline, and proposal that approval would cancel. Confirm **Cancel** stays reachable, then tap it to preserve the test review.
+4. Sign in as Ravi, open the direct review link, and tap **Upload or submit evidence**. In **Prepare evidence revision**, tap the file field. Check that the phone’s file picker opens and that cancelling it returns to the evidence form. If you downloaded the synthetic PNG as Asha, select that copy, verify **Submit evidence revision** is disabled while the file is selected, then tap **Clear file selection**.
+5. In the same form, tap **Remove file** next to `touch-remove-me.png`, then cancel the confirmation. Check that the file remains listed and the handoff stays open.
+
+#### Spoken screen-reader checks
+
+Use one of these setups and start recording after sign-in if you want to capture speech.
+
+- **iPhone with VoiceOver.** Open **Settings → Accessibility → VoiceOver**. In Safari, swipe right or left with one finger to move and double-tap to activate the selected item. [Apple VoiceOver gestures](https://support.apple.com/en-gb/guide/iphone/iph3e2e2281/27/ios/27)
+- **Android with TalkBack.** Open **Settings → Accessibility → TalkBack**. In Chrome, swipe right with one finger to move to the next item and double-tap to activate it. You can also touch an item to hear it, then double-tap to activate it. [Android TalkBack instructions](https://support.google.com/accessibility/android/answer/6007100?hl=En)
+- **Windows with NVDA.** Open NVDA and Chrome. Use `Tab` and `Shift+Tab` to move between controls, `Enter` to activate buttons, and the arrow keys in browse mode to read instructions between buttons. For a transcript, open **NVDA menu → Tools → Speech Viewer**. [NVDA user guide](https://download.nvaccess.org/documentation/userGuide.html)
+
+1. As Asha, navigate from the test card’s **Open handoff review** control. Listen for the review heading that starts **Accessibility check**. Move forward through **Back**, **Refresh handoff**, and the review content. Check that focus stays within the review until you leave it.
+2. Navigate to **Dates** and **Current delivery evidence**. Listen for separate **Agreed deadline** and **Pending deadline proposal** labels. Expand **Earlier evidence revisions** and listen to both `accessibility-sample.png` links. One should identify **Revision 1** and the other **Revision 2**.
+3. Activate **Approve v2**. Listen for the revision summary, then continue reading through the agreed deadline, the proposal that would be cancelled, and the instruction to move the card separately. Activate **Cancel** and verify focus returns to **Approve v2**. Use **Back** and confirm the original card action receives focus.
+4. As Ravi, activate **Remove touch-remove-me.png** inside **Prepare evidence revision**. Listen for the file name and the removal confirmation. On a phone, activate its **Cancel**. With a keyboard, press `Escape`. Check that the review stays open and focus returns to **Remove touch-remove-me.png**.
+5. As Meera, open **Notifications**, find the test card row, and activate **Open card for Phone and screen reader check**. Check that the card heading is announced. Use the browser’s Back command and check that focus returns to the same notification action.
+
+Record the device model, OS, browser, screen reader if used, and orientation. For each failure, include the step number, what you expected, and the exact words announced or the control that was missed. A screenshot or short clip starting after sign-in can help with keyboard and layout failures.
+
 ## Product prototypes and pilot
 
 1. **Recipient preview.** Show the shared title, brief, requester identity disclosure, proposed date and reason, and selected file copies together. Put the route alias and private card requirement outside the preview. Compare the result with an actual receiving account. Source aliases already protect destination board identity and coordinator email. Verify that the preview preserves that boundary when a route changes. [Preview](../frontend/src/handoff-drafts.tsx#L87) · [Privacy tests](../backend/src/test/java/com/scheduler/kanban/KanbanRuntimeTest.java#L393)

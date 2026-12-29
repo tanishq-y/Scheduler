@@ -546,3 +546,13 @@ On 30 December 2026 IST, `f70b2d6` was pushed to `main`. GitHub CI passed. Verce
 Chrome verified draft protection, the selected card and reviewed route, an archive blocked by open work, v2 upload and authorized download, the proposal effect in approval, manual movement, read-only notification navigation, and the responsive layout. A retried shared message appeared once. A second card remained blocked by a private requirement after approval and cleared only after an explicit waiver. The main verified handoff and card were `0be4489a-12a8-4299-a300-89a0aa188353` and `f2321151-895b-473e-8aab-f66628e4d16f`. [Live smoke details](docs/iris-relay-second-audit.md#hosted-release-verification)
 
 The commit status includes a failed check from the separate `schedulernew` Vercel project. Its build log pointed to `SCHEDULER_BACKEND_URL`. The canonical project and Railway both reported successful deployments. [GitHub CI](https://github.com/tanishq-y/Scheduler/actions/runs/52586301526/job/162715961022) · [Separate Vercel build](https://vercel.com/personal-3d59/schedulernew/7tr6ynS1ekHLxip221cg7oqyVtsF)
+
+### Second audit live accessibility follow-up
+
+On 30 December 2026 IST, live Chrome confirmed review focus, named evidence links and date labels in the accessibility tree, nested file-removal Escape behavior, notification focus restoration, and emulated mobile taps. The review fit at 320 × 420, and the tested touch targets measured 44 pixels at 390 × 844. A labeled synthetic handoff is ready for hands-on testing. [Live fixture and test steps](docs/iris-relay-second-audit.md#live-accessibility-follow-up)
+
+Physical touch, the real phone keyboard, and spoken screen-reader output are pending. The live check also recorded a mismatch between the visual and keyboard order of the change-request buttons.
+
+#### Change request keyboard order
+
+On 30 December 2026 IST, Chrome verified the fix against the rebuilt `scheduler-iris-review` Docker Compose stack. At 320 × 420 and 1280 × 900, Tab reached **Send change request** before **Cancel** and Shift+Tab reversed the sequence. Cancelling preserved the draft when discard was declined and restored focus when the editor closed. The local stack returned `UP`. Frontend type checking, the build, and all 33 frontend tests passed. [Audit evidence](docs/iris-relay-second-audit.md#live-accessibility-follow-up)

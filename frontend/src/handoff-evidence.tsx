@@ -161,15 +161,15 @@ export function EvidenceReviewActions({ handoff, evidence, current, unavailable,
       {stale && <p className="error" role="alert">A newer revision is available. Cancel and review the current evidence.</p>}
       {(reviewChanged || approvalRejected) && <p className="error" role="alert">The approval needs a fresh review. Cancel and check the current evidence and dates.</p>}
       <ActionForm label={decision.kind === 'approve' ? 'Confirm approval' : 'Send change request'}
-        submitDisabled={!reviewing || unavailable || !!stale || reviewChanged || approvalRejected} action={() => decide(decision)}>
-        {decision.kind === 'request-changes' && reviewing && <label>Reason for changes<textarea value={reason} name="reason" required
-          maxLength={1000} onChange={(event) => setReason(event.target.value)} /></label>}
-        <button className="text-button" type="button" onClick={() => {
+        submitDisabled={!reviewing || unavailable || !!stale || reviewChanged || approvalRejected} action={() => decide(decision)}
+        secondaryAction={<button className="text-button" type="button" onClick={() => {
           if (!confirmDiscardEdits(changeDraft)) return;
           cancelled.current = decision.kind;
           setDecision(undefined);
           resetReason();
-        }}>Cancel</button>
+        }}>Cancel</button>}>
+        {decision.kind === 'request-changes' && reviewing && <label>Reason for changes<textarea value={reason} name="reason" required
+          maxLength={1000} onChange={(event) => setReason(event.target.value)} /></label>}
       </ActionForm>
     </> : reviewing && <div className="handoff-actions">
       {evidence?.canApprove && <button ref={approve} type="button" disabled={unavailable} onClick={() => begin('approve', current)}>
