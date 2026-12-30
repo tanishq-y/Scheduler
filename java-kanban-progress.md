@@ -551,8 +551,10 @@ The commit status includes a failed check from the separate `schedulernew` Verce
 
 On 30 December 2026 IST, live Chrome confirmed review focus, named evidence links and date labels in the accessibility tree, nested file-removal Escape behavior, notification focus restoration, and emulated mobile taps. The review fit at 320 × 420, and the tested touch targets measured 44 pixels at 390 × 844. A labeled synthetic handoff is ready for hands-on testing. [Live fixture and test steps](docs/iris-relay-second-audit.md#live-accessibility-follow-up)
 
-Physical touch, the real phone keyboard, and spoken screen-reader output are pending. The live check also recorded a mismatch between the visual and keyboard order of the change-request buttons.
+Physical touch, the real phone keyboard, and spoken screen-reader output are pending. The initial live check found a mismatch between the visual and keyboard order of the change-request buttons. The fix and its verification are recorded below.
 
 #### Change request keyboard order
 
 On 30 December 2026 IST, Chrome verified the fix against the rebuilt `scheduler-iris-review` Docker Compose stack. At 320 × 420 and 1280 × 900, Tab reached **Send change request** before **Cancel** and Shift+Tab reversed the sequence. Cancelling preserved the draft when discard was declined and restored focus when the editor closed. The local stack returned `UP`. Frontend type checking, the build, and all 33 frontend tests passed. [Audit evidence](docs/iris-relay-second-audit.md#live-accessibility-follow-up)
+
+The same day, `5aac490` reached GitHub `main`. The canonical Vercel site and Railway both served `index-CsZ27TAI.js` and `index-B6wwuPzq.css`. Railway readiness returned HTTP 200 with `UP`. Pressing Tab in live Chrome at both viewport sizes moved focus from **Reason for changes** to **Send change request** and then **Cancel**. Shift+Tab, the visual order, draft protection, and focus restoration also passed. The synthetic handoff retained its version and in-review status. [Live verification](docs/iris-relay-second-audit.md#live-accessibility-follow-up)

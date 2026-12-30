@@ -135,6 +135,8 @@ On 30 December 2026 IST, live Chrome keyboard checks confirmed initial focus on 
 
 **Fix verified in Docker Compose.** On 30 December 2026 IST, the rebuilt local stack served `index-CsZ27TAI.js` and returned `UP`. Chrome confirmed **Reason for changes → Send change request → Cancel** at both viewport sizes. Shift+Tab reversed that order, and the buttons stayed in the same visible row. Declining the discard prompt kept the typed reason. Cancelling returned focus to **Request changes**. The approval confirmation also reached **Cancel** after **Confirm approval** and restored focus on cancellation. The check left both decisions unsubmitted. Type checking, the frontend build, and all 33 frontend tests passed. [Progress log](../java-kanban-progress.md#change-request-keyboard-order)
 
+**Fix verified on the live site.** On 30 December 2026 IST, Vercel and Railway served the JavaScript and CSS built from `5aac490`, and Railway readiness returned `UP`. Chrome on the live synthetic handoff confirmed **Reason for changes → Send change request → Cancel** at 320 × 420 and 1280 × 900. Shift+Tab reversed the sequence, and the visible button order matched. Declining discard kept the typed reason. Confirming discard returned focus to **Request changes**. The handoff stayed in review at the same version. [GitHub fix](https://github.com/tanishq-y/Scheduler/commit/5aac4900bbbfe0928fe95156146bacdf445e54b5)
+
 Physical touch, the native on-screen keyboard, and spoken output still need hands-on confirmation.
 
 #### Physical phone checks
