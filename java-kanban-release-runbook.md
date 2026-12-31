@@ -151,14 +151,15 @@ After verifying the test sessions, remove the demo profile and the temporary pas
 
 ### Create a workspace and invite an admin
 
-1. Sign in as an active workspace owner. In the **Workspaces** sidebar, choose **Create workspace**, enter the workspace name and time zone, and submit. The workspace opens with you as its owner and starts with an empty board list.
-2. In the new workspace, open **Settings → Workspace members**. Enter the account email, choose **Admin**, and set **Delivery** to **Create a private link**. Leave **Include a board** on **No board** if the recipient only needs workspace administration.
-3. Select **Create invitation link**, then **Copy invitation link**. Share it privately with the intended person. The link expires after 24 hours and can be used once. A new user sets a password. An existing user signs in as the invited account to accept.
-4. Verify in a separate session that the new administrator can open the new workspace settings and that their workspace list and board access match the grants you issued. For someone who already belongs to the workspace, change their role from **Workspace members**.
+1. From the sign-in page, select **Create account** and enter a username, a password, and a workspace name. Scheduler signs you in as Owner of your first workspace. Save your password in a password manager because email password resets apply only to email accounts.
+2. In the **Workspaces** sidebar, an active workspace owner can choose **Create workspace** to start an additional workspace. The workspace opens with an empty board list and the creator as its Owner.
+3. Open **Settings → Workspace members** in the workspace you want the other person to administer. Choose **Create a private link** under **Delivery**, enter their email address or existing Scheduler username, and choose **Admin**. Leave **Include a board** on **No board** for workspace administration only.
+4. Select **Create invitation link** and **Copy invitation link**, then share it privately with the intended person. An existing user signs in as the invited email address or username to accept. A new email invitee sets their password using the link. Each link can be used once within 24 hours.
+5. Verify in a separate session that the new administrator can open the workspace settings and that their workspace list and board access match the grants you issued. For someone who already belongs to the workspace, change their role from **Workspace members**.
 
 Set `KANBAN_PUBLIC_URL` to the frontend origin before issuing either kind of invitation. The private-link option works without email delivery or a sending domain.
 
-An invitation is the sign-up path for a new user. The Owner role can be transferred to an existing active member from **Workspace members → Workspace ownership**. A user with only the Admin role can manage their assigned workspace and needs an Owner role to create another workspace or issue private invitation links.
+The Owner role can be transferred to an existing active member from **Workspace members → Workspace ownership**. A user with only the Admin role can manage their assigned workspace and needs an Owner role to create another workspace or issue private invitation links.
 
 ### Import and verify
 

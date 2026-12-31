@@ -197,6 +197,51 @@ class KanbanRuntimeTest {
     }
 
     @Test
+    void registersUsernameAccountsWithAnIsolatedWorkspaceAndAcceptsUsernameInvites() throws Exception {
+        String username = "new-owner-test";
+        String teammate = "new-admin-test";
+        var registration = Map.of("username", username, "password", INVITED_PASSWORD,
+                "workspaceName", "New owner workspace", "timeZone", "UTC");
+        try (var owner = new Browser(); var admin = new Browser(); var guest = new Browser()) {
+            assertThat(owner.postWithoutCsrf("/registrations").statusCode()).isEqualTo(403);
+            assertThat(owner.send("POST", "/registrations", Map.of("username", "existing@example.test", "password", INVITED_PASSWORD,
+                    "workspaceName", "Untouched workspace", "timeZone", "UTC")).statusCode()).isEqualTo(422);
+            assertThat(owner.send("POST", "/registrations", Map.of("username", username, "password", INVITED_PASSWORD,
+                    "workspaceName", "Untouched workspace", "timeZone", "Bad/Zone")).statusCode()).isEqualTo(422);
+            assertThat(owner.send("POST", "/registrations", registration).statusCode()).isEqualTo(201);
+            assertThat(owner.send("POST", "/registrations", Map.of("username", "NEW-OWNER-TEST", "password", DEMO_PASSWORD,
+                    "workspaceName", "Different workspace", "timeZone", "UTC")).statusCode()).isEqualTo(409);
+            assertThat(admin.send("POST", "/registrations", Map.of("username", teammate, "password", INVITED_PASSWORD,
+                    "workspaceName", "New admin home workspace", "timeZone", "UTC")).statusCode()).isEqualTo(201);
+            assertThat(guest.send("POST", "/registrations", registration).statusCode()).isEqualTo(429);
+
+            owner.signIn("New-Owner-Test", INVITED_PASSWORD);
+            var ownerWorkspaces = json.readTree(owner.get("/workspaces").body());
+            assertThat(ownerWorkspaces.size()).isEqualTo(1);
+            assertThat(ownerWorkspaces.path(0).path("role").asText()).isEqualTo("OWNER");
+            assertThat(ownerWorkspaces.path(0).path("name").asText()).isEqualTo("New owner workspace");
+            assertThat(owner.status("/boards/" + board("Engineering"))).isEqualTo(404);
+            String workspace = "/workspaces/" + ownerWorkspaces.path(0).path("id").asText();
+            String board = createdId(owner, workspace + "/boards", Map.of("title", "Public signup isolation board"));
+            assertThat(owner.send("POST", workspace + "/invitation-links", Map.of("username", "missing-account-test",
+                    "workspaceRole", "ADMIN")).statusCode()).isEqualTo(422);
+            var invitation = owner.send("POST", workspace + "/invitation-links", Map.of("username", teammate, "workspaceRole", "ADMIN"));
+            assertThat(invitation.statusCode()).isEqualTo(201);
+            var url = URI.create(json.readTree(invitation.body()).path("url").asText());
+            var acceptance = Map.of("token", url.getFragment().substring("token=".length()), "password", DEMO_PASSWORD);
+            assertThat(guest.send("POST", "/invitations/accept", acceptance).statusCode()).isEqualTo(401);
+            assertThat(owner.send("POST", "/invitations/accept", acceptance).statusCode()).isEqualTo(403);
+            admin.signIn(teammate, INVITED_PASSWORD);
+            assertThat(admin.send("POST", "/invitations/accept", acceptance).statusCode()).isEqualTo(204);
+            assertThat(admin.status(workspace + "/members")).isEqualTo(200);
+            assertThat(admin.status("/boards/" + board)).isEqualTo(404);
+            assertThat(owner.send("POST", "/boards/" + board + "/members", Map.of("username", teammate, "role", "VIEWER"))
+                    .statusCode()).isEqualTo(201);
+            assertThat(admin.status("/boards/" + board)).isEqualTo(200);
+        }
+    }
+
+    @Test
     void createsIsolatedWorkspacesAndOnboardsAnAdminWithoutEmail() throws Exception {
         String workspaceId = UUID.randomUUID().toString();
         String workspace = "/workspaces/" + workspaceId;

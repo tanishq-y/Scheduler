@@ -150,7 +150,7 @@ class WorkspaceBootstrap implements ApplicationRunner {
         if (jdbc.sql("SELECT EXISTS (SELECT 1 FROM workspaces)").query(Boolean.class).single()) {
             return;
         }
-        String normalized = AccountLinks.normalizeEmail(email);
+        String normalized = AccountLinks.normalizeLogin(email);
         if (!normalized.matches("[^\\s@]+@[^\\s@]+") || normalized.length() > 254 || title.isBlank()) {
             throw new IllegalStateException("Set the bootstrap email and workspace name before provisioning an owner.");
         }

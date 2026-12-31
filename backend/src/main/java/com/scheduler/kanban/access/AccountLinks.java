@@ -53,6 +53,10 @@ class AccountLinks {
         verifyIssuer(actor, workspace, workspaceRole, board);
         if (workspaceRole == null) {
             directory.activeWorkspaceMember(workspace, email);
+        } else if (!email.contains("@") && !jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM users WHERE email_normalized = :login AND status = 'ACTIVE')
+                """).param("login", email).query(Boolean.class).single()) {
+            throw invalid("INVITE_USERNAME_UNAVAILABLE", "That username does not belong to an active Scheduler account.");
         }
         String token = newToken();
         jdbc.sql("""
@@ -91,7 +95,7 @@ class AccountLinks {
                 throw signInToAccept();
             }
         } else {
-            if (invite.workspaceRole() == null) {
+            if (invite.workspaceRole() == null || !invite.email().contains("@")) {
                 throw invalidLink();
             }
             member = jdbc.sql("""
@@ -172,8 +176,8 @@ class AccountLinks {
         }
     }
 
-    static String normalizeEmail(String email) {
-        return email.strip().toLowerCase(Locale.ROOT);
+    static String normalizeLogin(String login) {
+        return login.strip().toLowerCase(Locale.ROOT);
     }
 
     static String requirePassword(String password) {

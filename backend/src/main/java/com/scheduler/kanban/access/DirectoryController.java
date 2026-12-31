@@ -1,5 +1,7 @@
 package com.scheduler.kanban.access;
 
+import static com.scheduler.kanban.api.ApiProblem.invalid;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -10,6 +12,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -87,15 +90,15 @@ class DirectoryController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     void invite(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID workspace,
             @Valid @RequestBody InvitationRequest request) {
-        AccountLinks.Link link = links.issueInvitation(actor.id(), workspace, AccountLinks.normalizeEmail(request.email()),
+        AccountLinks.Link link = links.issueInvitation(actor.id(), workspace, AccountLinks.normalizeLogin(request.email()),
                 request.workspaceRole(), request.boardId(), request.boardRole(), false);
         mail.invitation(link);
     }
 
     @PostMapping("/workspaces/{workspace}/invitation-links")
     ResponseEntity<InvitationLink> invitationLink(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID workspace,
-            @Valid @RequestBody InvitationRequest request) {
-        AccountLinks.Link link = links.issueInvitation(actor.id(), workspace, AccountLinks.normalizeEmail(request.email()),
+            @Valid @RequestBody PrivateInvitationRequest request) {
+        AccountLinks.Link link = links.issueInvitation(actor.id(), workspace, recipient(request.email(), request.username()),
                 request.workspaceRole(), request.boardId(), request.boardRole(), true);
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
                 .body(new InvitationLink(link.email(), mail.invitationUrl(link)));
@@ -115,7 +118,7 @@ class DirectoryController {
     @ResponseStatus(HttpStatus.CREATED)
     void grantBoardMembership(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID board,
             @Valid @RequestBody BoardGrant request) {
-        directory.grantBoardMembership(actor.id(), board, AccountLinks.normalizeEmail(request.email()), request.role());
+        directory.grantBoardMembership(actor.id(), board, recipient(request.email(), request.username()), request.role());
     }
 
     @PatchMapping("/boards/{board}/members/{member}")
@@ -126,16 +129,27 @@ class DirectoryController {
                 request.expectedRole(), request.expectedStatus());
     }
 
+    private static String recipient(String email, String username) {
+        if ((email == null) == (username == null) || email != null && email.isBlank()) {
+            throw invalid("INVALID_RECIPIENT", "Enter one email address or Scheduler username.");
+        }
+        return AccountLinks.normalizeLogin(email == null ? username : email);
+    }
+
     record CreateWorkspace(@NotNull UUID id, @NotBlank @Size(max = 120) String name,
             @NotBlank @Size(max = 80) String timeZone) {}
     record CreateBoard(@NotBlank @Size(max = 120) String title) {}
     record WorkspaceChange(@NotNull WorkspaceRole role, @NotNull MembershipStatus status,
             WorkspaceRole expectedRole, MembershipStatus expectedStatus) {}
     record TransferOwnership(@NotNull UUID userId) {}
-    record BoardGrant(@NotBlank @Email @Size(max = 254) String email, @NotNull BoardRole role) {}
+    record BoardGrant(@Email @Size(max = 254) String email, @Pattern(regexp = AccountRegistration.USERNAME) String username,
+            @NotNull BoardRole role) {}
     record BoardChange(@NotNull BoardRole role, @NotNull MembershipStatus status,
             BoardRole expectedRole, MembershipStatus expectedStatus) {}
     record InvitationRequest(@NotBlank @Email @Size(max = 254) String email,
+            WorkspaceRole workspaceRole, UUID boardId, BoardRole boardRole) {}
+    record PrivateInvitationRequest(@Email @Size(max = 254) String email,
+            @Pattern(regexp = AccountRegistration.USERNAME) String username,
             WorkspaceRole workspaceRole, UUID boardId, BoardRole boardRole) {}
     record InvitationLink(String email, String url) {}
 }

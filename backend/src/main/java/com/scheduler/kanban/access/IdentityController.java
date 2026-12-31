@@ -1,5 +1,7 @@
 package com.scheduler.kanban.access;
 
+import static com.scheduler.kanban.api.ApiProblem.conflict;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
@@ -25,10 +27,12 @@ class IdentityController {
 
     private final AccountLinks links;
     private final LinkMail mail;
+    private final AccountRegistration registration;
 
-    IdentityController(AccountLinks links, LinkMail mail) {
+    IdentityController(AccountLinks links, LinkMail mail, AccountRegistration registration) {
         this.links = links;
         this.mail = mail;
+        this.registration = registration;
     }
 
     @GetMapping("/csrf")
@@ -41,6 +45,13 @@ class IdentityController {
         return new SessionView(actor.getUsername(), actor.id());
     }
 
+    @PostMapping("/registrations")
+    @ResponseStatus(HttpStatus.CREATED)
+    void register(@Valid @RequestBody Registration request, @AuthenticationPrincipal AccountPrincipal actor) {
+        if (actor != null) throw conflict("ALREADY_SIGNED_IN", "Sign out before creating another account.");
+        registration.register(request.username(), request.password(), request.workspaceName().strip(), request.timeZone().strip());
+    }
+
     @PostMapping("/invitations/accept")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void accept(@Valid @RequestBody AcceptInvitation request, @AuthenticationPrincipal AccountPrincipal actor) {
@@ -50,7 +61,7 @@ class IdentityController {
     @PostMapping("/password-resets")
     @ResponseStatus(HttpStatus.ACCEPTED)
     void reset(@Valid @RequestBody ResetRequest request) {
-        links.issueReset(AccountLinks.normalizeEmail(request.email())).ifPresent(mail::reset);
+        links.issueReset(AccountLinks.normalizeLogin(request.email())).ifPresent(mail::reset);
     }
 
     @PostMapping("/password-resets/confirm")
@@ -65,6 +76,9 @@ class IdentityController {
 
     record CsrfView(String headerName, String token) {}
     record SessionView(String email, java.util.UUID userId) {}
+    record Registration(@NotBlank @Pattern(regexp = AccountRegistration.USERNAME) String username,
+            @NotBlank @Size(min = 12, max = 72) String password, @NotBlank @Size(max = 120) String workspaceName,
+            @NotBlank @Size(max = 80) String timeZone) {}
     record AcceptInvitation(@NotBlank @Pattern(regexp = LINK_TOKEN) String token, @Size(max = 72) String password) {}
     record ResetRequest(@NotBlank @Email @Size(max = 254) String email) {}
     record ResetConfirmation(@NotBlank @Pattern(regexp = LINK_TOKEN) String token,

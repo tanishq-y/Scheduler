@@ -2,7 +2,7 @@ import { StrictMode, useCallback, useEffect, useLayoutEffect, useRef, useState }
 import { createRoot } from 'react-dom/client';
 import { ApiError, errorMessage, get, send, type Session } from './api';
 import { Directory } from './directory';
-import { AcceptInvite, RequestReset, ResetPassword, SignIn } from './identity';
+import { AcceptInvite, CreateAccount, RequestReset, ResetPassword, SignIn } from './identity';
 import { LiveUpdates } from './live-updates';
 import { confirmDiscardEdits, RetainedEdits } from './versioned-edit';
 import './styles.css';
@@ -17,11 +17,12 @@ if (url.hash && (linkView === 'invite' || linkView === 'reset')) {
   history.replaceState(null, '', url.pathname + url.search);
 }
 
-type Page = 'home' | 'forgot' | 'invite' | 'reset';
+type Page = 'home' | 'register' | 'forgot' | 'invite' | 'reset';
 
 function App() {
   const [session, setSession] = useState<Session | null>();
   const [page, setPage] = useState<Page>(linkView === 'invite' || linkView === 'reset' ? linkView : 'home');
+  const [signInName, setSignInName] = useState<string>();
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
   const [expired, setExpired] = useState(false);
@@ -89,9 +90,21 @@ function App() {
           }} /><button className="text-button" onClick={() => setPage('forgot')}>Request a new link</button></>
         : page === 'forgot' ? <><h1 ref={authHeading} tabIndex={-1}>Reset your password</h1><RequestReset />
             <button className="text-button" onClick={() => setPage('home')}>Back to sign in</button></>
+        : page === 'register' ? <><h1 ref={authHeading} tabIndex={-1}>Create your account</h1>
+            <p className="auth-intro">Choose a username and name your first workspace.</p>
+            <CreateAccount onCreated={(username, current) => {
+              setSignInName(username);
+              setPage('home');
+              if (current) acceptSession(current);
+              else setNotice('Account created. Sign in with your username.');
+            }} />
+            <button className="text-button" onClick={() => setPage('home')}>Back to sign in</button></>
         : session ? <RetainedEdits.Provider value={edits.current?.values}><LiveUpdates onExpired={expireSession}><Directory account={session.email} /></LiveUpdates></RetainedEdits.Provider>
-        : <><p className="eyebrow">YOUR PRIVATE WORKSPACE</p><h1 ref={authHeading} tabIndex={-1}>Keep work moving, with clarity.</h1><p className="auth-intro">Sign in to see your boards, handoffs and evidence reviews.</p><SignIn onSignedIn={acceptSession} />
-            <button className="text-button" onClick={() => setPage('forgot')}>Forgot your password?</button></>}
+        : <><p className="eyebrow">YOUR PRIVATE WORKSPACE</p><h1 ref={authHeading} tabIndex={-1}>Keep work moving, with clarity.</h1><p className="auth-intro">Sign in to see your boards, handoffs and evidence reviews.</p><SignIn onSignedIn={acceptSession} defaultLogin={signInName} />
+            <div className="auth-actions"><button className="action-control action-secondary" onClick={() => {
+              setNotice('');
+              setPage('register');
+            }}>Create account</button><button className="text-button" onClick={() => setPage('forgot')}>Forgot your password?</button></div></>}
       </div>
       {!workspace && <aside className="auth-art" aria-label="About Scheduler">
         <img src={relayHero} alt="" aria-hidden="true" />

@@ -40,8 +40,9 @@ import tools.jackson.databind.ObjectMapper;
 @Configuration
 class IdentitySecurity {
 
+    private static final String REGISTRATIONS = "/api/v1/registrations";
     private static final Set<String> PUBLIC_COMMANDS = Set.of("/api/v1/session", "/api/v1/invitations/accept",
-            "/api/v1/password-resets", "/api/v1/password-resets/confirm");
+            "/api/v1/password-resets", "/api/v1/password-resets/confirm", REGISTRATIONS);
 
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -50,10 +51,10 @@ class IdentitySecurity {
 
     @Bean
     UserDetailsService userDetailsService(JdbcClient jdbc) {
-        return email -> jdbc.sql("""
+        return login -> jdbc.sql("""
                 SELECT id, email_normalized, password_hash, status, session_version
                 FROM users WHERE email_normalized = :email
-                """).param("email", AccountLinks.normalizeEmail(email))
+                """).param("email", AccountLinks.normalizeLogin(login))
                 .query((rs, row) -> new AccountPrincipal(rs.getObject("id", UUID.class),
                         rs.getString("email_normalized"), rs.getString("password_hash"),
                         "ACTIVE".equals(rs.getString("status")), rs.getLong("session_version")))
@@ -79,7 +80,7 @@ class IdentitySecurity {
                         .usernameParameter("email")
                         .successHandler((request, response, authentication) -> response.setStatus(204))
                         .failureHandler((request, response, error) -> ApiErrors.write(json, response,
-                                HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "The email or password is incorrect.")))
+                                HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "The sign-in name or password is incorrect.")))
                 .logout(logout -> logout.logoutUrl("/api/v1/session/logout")
                         .logoutSuccessHandler((request, response, authentication) -> response.setStatus(204)))
                 .exceptionHandling(errors -> errors
@@ -105,6 +106,7 @@ class IdentitySecurity {
     private static final class AttemptLimit extends OncePerRequestFilter {
         private static final Duration WINDOW = Duration.ofMinutes(5);
         private static final int LINK_LIMIT = 20;
+        private static final int REGISTRATION_LIMIT = 5;
         private final Cache<String, AtomicInteger> attempts = Caffeine.newBuilder()
                 .maximumSize(8192).expireAfterWrite(WINDOW).build();
         private final ObjectMapper json;
@@ -125,7 +127,11 @@ class IdentitySecurity {
                 throws ServletException, IOException {
             String path = request.getServletPath();
             String key = request.getRemoteAddr() + ":" + path;
-            int limit = "/api/v1/session".equals(path) ? signInLimit : LINK_LIMIT;
+            int limit = switch (path) {
+                case "/api/v1/session" -> signInLimit;
+                case REGISTRATIONS -> REGISTRATION_LIMIT;
+                default -> LINK_LIMIT;
+            };
             if (attempts.get(key, ignored -> new AtomicInteger()).incrementAndGet() > limit) {
                 response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(WINDOW.toSeconds()));
                 ApiErrors.write(json, response, HttpStatus.TOO_MANY_REQUESTS, "TRY_LATER",

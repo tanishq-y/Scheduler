@@ -2,16 +2,42 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, get, send, type Session } from './api';
 import { ActionForm, field } from './forms';
 
-export function SignIn({ onSignedIn, secondaryAction }: { onSignedIn: (session: Session) => void; secondaryAction?: ReactNode }) {
+async function startSession(login: string, password: string) {
+  await send('/session', new URLSearchParams({ email: login, password }));
+  return get<Session>('/session');
+}
+
+export function SignIn({ onSignedIn, secondaryAction, defaultLogin }: {
+  onSignedIn: (session: Session) => void; secondaryAction?: ReactNode; defaultLogin?: string;
+}) {
   return (
     <ActionForm label="Sign in" secondaryAction={secondaryAction} action={async (data) => {
-      await send('/session', new URLSearchParams({ email: field(data, 'email'), password: field(data, 'password') }));
-      onSignedIn(await get<Session>('/session'));
+      onSignedIn(await startSession(field(data, 'email'), field(data, 'password')));
     }}>
-      <label>Email<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
+      <label>Email or username<input name="email" autoComplete="username" autoCapitalize="none" spellCheck={false}
+        defaultValue={defaultLogin} maxLength={254} required /></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
     </ActionForm>
   );
+}
+
+export function CreateAccount({ onCreated }: { onCreated: (username: string, session?: Session) => void }) {
+  return <ActionForm label="Create account" action={async (data) => {
+    const username = field(data, 'username').trim().toLowerCase();
+    const password = field(data, 'password');
+    await send('/registrations', { username, password, workspaceName: field(data, 'workspaceName').trim(),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
+    const session = await startSession(username, password).catch(() => undefined);
+    onCreated(username, session);
+  }}>
+    <label>Username<input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required
+      minLength={3} maxLength={32} pattern={'[A-Za-z][A-Za-z0-9_\\-]{2,31}'} aria-describedby="username-format" />
+      <span className="muted" id="username-format">Use 3–32 letters, numbers, underscores or hyphens. Start with a letter.</span>
+    </label>
+    <label>Workspace name<input name="workspaceName" maxLength={120} required /></label>
+    <NewPassword />
+    <p className="muted">Save your password. Username accounts do not have email password recovery.</p>
+  </ActionForm>;
 }
 
 export function RequestReset() {
@@ -43,7 +69,7 @@ export function AcceptInvite({ token, session, onSignedIn, onSwitchAccount, onAc
   if (!session && existing) {
     return <>
       <h2 ref={signInHeading} tabIndex={-1}>Sign in to accept this invitation</h2>
-      <p>Use the email address the invitation was created for.</p>
+      <p>Use the email address or username the invitation was created for.</p>
       <SignIn onSignedIn={onSignedIn} secondaryAction={
         <button type="button" className="action-control action-secondary" onClick={() => setExisting(false)}>Create an account</button>
       } />

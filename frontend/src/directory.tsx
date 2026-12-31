@@ -28,6 +28,11 @@ function display(value: string) {
   return value[0] + value.slice(1).toLowerCase();
 }
 
+function recipientFields(value: string) {
+  const login = value.trim();
+  return login.includes('@') ? { email: login } : { username: login };
+}
+
 function follow(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
@@ -332,11 +337,11 @@ function BoardMembers({ board, onChange }: { board: Board; onChange: () => void 
     <details className="settings-actions">
       <summary>Grant access directly</summary>
       <ActionForm className="inline-form" label="Grant board access" emphasis="secondary" resetOnSuccess action={async (data) => {
-        await send(path, { email: field(data, 'email'), role: field(data, 'role') });
+        await send(path, { ...recipientFields(field(data, 'recipient')), role: field(data, 'role') });
         refresh();
         return 'Board access granted.';
       }}>
-        <label>Workspace member email<input name="email" type="email" maxLength={254} required /></label>
+        <label>Workspace member email or username<input name="recipient" maxLength={254} required /></label>
         <Roles roles={boardRoles} label="Board role" />
       </ActionForm>
     </details>
@@ -372,8 +377,9 @@ function WorkspaceMembers({ workspace, boards, onChange }: {
       <h3>Invite to {workspace.name}</h3>
       <ActionForm className="inline-form" label={linkDelivery ? 'Create invitation link' : 'Send workspace invitation'} resetOnSuccess action={async (data) => {
         const boardId = field(data, 'boardId');
+        const recipient = field(data, 'recipient').trim();
         const grant = {
-          email: field(data, 'email'), workspaceRole: field(data, 'role'),
+          ...(linkDelivery ? recipientFields(recipient) : { email: recipient }), workspaceRole: field(data, 'role'),
           boardId: boardId || undefined, boardRole: boardId ? field(data, 'boardRole') : undefined,
         };
         setInviteLink(undefined);
@@ -383,7 +389,8 @@ function WorkspaceMembers({ workspace, boards, onChange }: {
         setInviteBoard('');
         return linkDelivery ? 'Invitation link created.' : 'Invitation sent.';
       }}>
-        <label>Email<input name="email" type="email" maxLength={254} required /></label>
+        <label>{linkDelivery ? 'Email or username' : 'Email'}<input name="recipient" type={linkDelivery ? 'text' : 'email'}
+          maxLength={254} required /></label>
         <Roles roles={roles} label="Workspace role" />
         {owner && <label>Delivery<select value={delivery} onChange={(event) => {
           setDelivery(event.target.value);

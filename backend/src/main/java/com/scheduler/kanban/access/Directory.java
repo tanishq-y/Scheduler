@@ -55,17 +55,8 @@ class Directory {
                 WHERE wm.user_id = :actor AND wm.role = 'OWNER' AND wm.status = 'ACTIVE'
                 ORDER BY wm.workspace_id LIMIT 1 FOR SHARE OF wm
                 """).param("actor", actor).query(UUID.class).optional().orElseThrow(() -> forbidden());
-        String zone;
-        try {
-            zone = ZoneId.of(timeZone).getId();
-        } catch (DateTimeException exception) {
-            throw invalid("INVALID_TIME_ZONE", "Enter a valid time zone, such as UTC or Asia/Kolkata.");
-        }
-        int inserted = jdbc.sql("""
-                INSERT INTO workspaces (id, name, time_zone) VALUES (:workspace, :name, :zone)
-                ON CONFLICT (id) DO NOTHING
-                """).param("workspace", workspace).param("name", name).param("zone", zone).update();
-        if (inserted == 0) {
+        String zone = workspaceZone(timeZone);
+        if (!insertWorkspace(workspace, name, zone)) {
             boolean same = jdbc.sql("""
                     SELECT EXISTS (SELECT 1 FROM workspaces w JOIN active_workspace_members wm ON wm.workspace_id = w.id
                     WHERE w.id = :workspace AND w.name = :name AND w.time_zone = :zone
@@ -74,12 +65,40 @@ class Directory {
                     .param("actor", actor).query(Boolean.class).single();
             if (!same) throw conflict("WORKSPACE_ID_CONFLICT", "This workspace could not be created with that request.");
         } else {
-            jdbc.sql("""
-                    INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES (:workspace, :actor, 'OWNER')
-                    """).param("workspace", workspace).param("actor", actor).update();
+            addWorkspaceOwner(workspace, actor);
             outbox.accountAccess(actor, actor);
         }
         return new WorkspaceView(workspace, name, zone, WorkspaceRole.OWNER);
+    }
+
+    @Transactional
+    void createInitialWorkspace(UUID owner, String name, String timeZone) {
+        UUID workspace = UUID.randomUUID();
+        if (!insertWorkspace(workspace, name, workspaceZone(timeZone))) {
+            throw conflict("WORKSPACE_ID_CONFLICT", "Try creating your account again.");
+        }
+        addWorkspaceOwner(workspace, owner);
+    }
+
+    private static String workspaceZone(String timeZone) {
+        try {
+            return ZoneId.of(timeZone).getId();
+        } catch (DateTimeException exception) {
+            throw invalid("INVALID_TIME_ZONE", "Enter a valid time zone, such as UTC or Asia/Kolkata.");
+        }
+    }
+
+    private boolean insertWorkspace(UUID workspace, String name, String zone) {
+        return jdbc.sql("""
+                INSERT INTO workspaces (id, name, time_zone) VALUES (:workspace, :name, :zone)
+                ON CONFLICT (id) DO NOTHING
+                """).param("workspace", workspace).param("name", name).param("zone", zone).update() == 1;
+    }
+
+    private void addWorkspaceOwner(UUID workspace, UUID actor) {
+        jdbc.sql("""
+                INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES (:workspace, :actor, 'OWNER')
+                """).param("workspace", workspace).param("actor", actor).update();
     }
 
     List<BoardView> boards(UUID actor, UUID workspace) {

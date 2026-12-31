@@ -24,7 +24,7 @@ Open **Handoffs** to see what needs your action, what is waiting on another part
 | Capability | What the release includes |
 | --- | --- |
 | Private Kanban boards | Workspace and board roles, configurable columns, assignees, priorities, due dates, labels, filters, comments, attachments, and activity. On narrow screens, cards group by column and **Move card** is available from the card detail. Viewers see **Read-only**. |
-| Workspace onboarding | Workspace owners can create another workspace from the sidebar. Each workspace has its own membership and boards. Owners can issue an email invitation or copy a single-use link to onboard an administrator. |
+| Workspace onboarding | A new user can sign up with a username and password and own their first workspace. Each workspace has its own members and boards. Owners can issue an email invitation or copy a single-use link to onboard an administrator. |
 | Shared handoffs | Routes connect boards in the same workspace. Admins check coordinator readiness in **Settings → Routes**. Requesters preview the brief and attachments before publishing. |
 | Deadline negotiation | Either participant can propose or counterpropose a date. The other side accepts the current proposal. The agreed deadline governs until a new one is accepted. |
 | Evidence review | The fulfiller submits numbered revisions with PDF or PNG attachments. The requester approves an exact revision or asks for changes. Earlier revisions and decisions remain in history. On phones, review opens full-page with **Back** and a pinned action area. |
@@ -127,9 +127,7 @@ To publish the frontend on Vercel, import this repository with `frontend` as the
 
 On Railway, use Resend's HTTPS API to deliver invitations and password resets. Point `KANBAN_PUBLIC_URL` to the Vercel site so emailed links open the hosted app. [Railway and Resend setup](java-kanban-release-runbook.md#set-up-resend-on-railway)
 
-To open another workspace, sign in as a workspace owner and choose **Create workspace** in the sidebar. To add an administrator without email delivery, go to **Settings → Workspace members**, select **Admin** and **Create a private link**, and share the link with the intended recipient. [Workspace and admin setup](java-kanban-release-runbook.md#create-a-workspace-and-invite-an-admin)
-
-New users join through an invitation. An Admin invitation grants administration for the named workspace. Creating additional workspaces requires the Owner role in at least one active workspace.
+Choose **Create account** on the sign-in page to start a workspace with a username and password. Workspace owners can create additional workspaces from the sidebar. To invite an administrator, go to **Settings → Workspace members**, choose **Admin** and **Create a private link**, and share it privately with the intended recipient. [Workspace and admin setup](java-kanban-release-runbook.md#create-a-workspace-and-invite-an-admin)
 
 The base Compose stack runs the app, PostgreSQL, RustFS, and Mailpit. The staging overlay adds Nginx for HTTPS and keeps PostgreSQL, RustFS, and SMTP on the Compose network. The release rehearsal used `https://127.0.0.1:18643/` with a locally trusted CA. The runbook explains how to reproduce that setup with your own credentials and available loopback ports. [HTTPS staging setup](java-kanban-release-runbook.md#staging-environment)
 
