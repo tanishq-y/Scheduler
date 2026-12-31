@@ -259,7 +259,8 @@ class Directory {
                 WHERE u.email_normalized = :email AND u.status = 'ACTIVE'
                     AND wm.workspace_id = :workspace AND wm.status = 'ACTIVE'
                 """).param("email", email).param("workspace", workspace).query(UUID.class)
-                .optional().orElseThrow(() -> missing());
+                .optional().orElseThrow(() -> invalid("WORKSPACE_MEMBER_REQUIRED",
+                        "Board invitations require an active workspace membership. A workspace admin can invite this person and include this board."));
     }
 
     int addBoardGrant(UUID workspace, UUID board, UUID member, BoardRole role) {

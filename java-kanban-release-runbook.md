@@ -151,7 +151,7 @@ After verifying the test sessions, remove the demo profile and the temporary pas
 
 ### Create a workspace and invite an admin
 
-1. From the sign-in page, select **Create account** and enter a username, a password, and a workspace name. Scheduler signs you in as Owner of your first workspace. Save your password in a password manager because email password resets apply only to email accounts.
+1. From the sign-in page, select **Create account** and enter a username, a password, and a workspace name. Save the recovery code before continuing to your first workspace as Owner.
 2. In the **Workspaces** sidebar, an active workspace owner can choose **Create workspace** to start an additional workspace. The workspace opens with an empty board list and the creator as its Owner.
 3. Open **Settings → Workspace members** in the workspace you want the other person to administer. Choose **Create a private link** under **Delivery**, enter their email address or existing Scheduler username, and choose **Admin**. Leave **Include a board** on **No board** for workspace administration only.
 4. Select **Create invitation link** and **Copy invitation link**, then share it privately with the intended person. An existing user signs in as the invited email address or username to accept. A new email invitee sets their password using the link. Each link can be used once within 24 hours.
@@ -160,6 +160,16 @@ After verifying the test sessions, remove the demo profile and the temporary pas
 Set `KANBAN_PUBLIC_URL` to the frontend origin before issuing either kind of invitation. The private-link option works without email delivery or a sending domain.
 
 The Owner role can be transferred to an existing active member from **Workspace members → Workspace ownership**. A user with only the Admin role can manage their assigned workspace and needs an Owner role to create another workspace or issue private invitation links.
+
+The board email form requires the recipient to be an active member of the selected workspace. From that form, **Invite a new workspace member** opens the workspace invitation with the current board included. Workspace owners can use the preselected private-link delivery and share that link without email. For view-only access, choose **Viewer** as the board role before creating the link.
+
+### Recover a username account
+
+1. Save the recovery code shown after signup somewhere private that you can reach when signed out. For an existing username account, select **Manage recovery code** in the header while signed in and confirm your current password. Generating a code replaces the previous one.
+2. If you forget your password, select **Forgot your password? → Use a recovery code**. Enter your username, the saved code, and a new password.
+3. Save the replacement code and sign in again. Scheduler consumes the code used for recovery and signs the account out of its other sessions.
+
+Username accounts without a saved code have no self-service password reset. After restoring a staging backup, generate fresh codes for the restored username accounts because the restore clears saved codes with the other authentication links.
 
 ### Import and verify
 
@@ -176,7 +186,7 @@ $backupDir = Join-Path $releaseDir ("backup-" + (Get-Date -Format 'yyyyMMdd-HHmm
 node deploy/staging-recovery.mjs backup scheduler-week7 $stageEnv $backupDir
 ```
 
-Prepare a second environment file for recovery. Keep the matching staging image available and choose unused loopback ports. For example, the rehearsal uses port 18543 for restored HTTPS and 18125 for restored Mailpit. The tool checks the archive hashes, checks the image ID, and requires a fresh Compose project. It restores the database and object volume before starting the app. Restored sessions and unused invite and reset links are invalidated, so reviewers sign in again. [PostgreSQL pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
+Prepare a second environment file for recovery. Keep the matching staging image available and choose unused loopback ports. For example, the rehearsal uses port 18543 for restored HTTPS and 18125 for restored Mailpit. The tool checks the archive hashes, checks the image ID, and requires a fresh Compose project. It restores the database and object volume before starting the app. The restore revokes saved sessions, unused invite and reset links, and saved username recovery codes. [PostgreSQL pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
 
 ```powershell
 $restoreEnv = Join-Path $releaseDir 'restore.env'

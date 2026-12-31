@@ -177,6 +177,7 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
   const [handoffRevision, setHandoffRevision] = useState(0);
   const [visitedInbox, setVisitedInbox] = useState(route.view === 'handoffs');
   const [boardNotice, setBoardNotice] = useState('');
+  const [workspaceInvite, setWorkspaceInvite] = useState<{ boardId: string }>();
   const path = '/workspaces/' + workspace.id;
   const boards = useData<Board[]>(path + '/boards', version, 'board', true);
   const lastBoardKey = `scheduler.board.${account}.${workspace.id}`;
@@ -184,6 +185,9 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
   const board = boards?.data?.find((entry) => entry.id === boardId && entry.canRead);
   const admin = workspace.role === 'OWNER' || workspace.role === 'ADMIN';
   const readOnly = workspace.role === 'VIEWER' || (route.view === 'boards' && board && !board.canWrite);
+  useEffect(() => {
+    if (route.view !== 'settings') setWorkspaceInvite(undefined);
+  }, [route.view]);
   const refreshBoards = (message?: string) => {
     if (message) setBoardNotice(message);
     setVersion((value) => value + 1);
@@ -269,7 +273,7 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
       {admin && <section aria-label={'Workspace administration for ' + workspace.name}>
         <h3>Workspace administration · {workspace.name}</h3>
         <HandoffRouteAdmin workspaceId={workspace.id} boards={boards?.data ?? []} />
-        <WorkspaceMembers workspace={workspace} boards={boards?.data ?? []} onChange={() => {
+        <WorkspaceMembers workspace={workspace} boards={boards?.data ?? []} inviteFromBoard={workspaceInvite} onChange={() => {
           refreshBoards();
           refreshWorkspace();
         }} />
@@ -284,7 +288,8 @@ function WorkspacePanel({ workspace, account, route, navigate, closeReview, refr
         </select></label>
         {board?.canManageMembers && <div key={board.id}>
           <HandoffRecovery boardId={board.id} boardTitle={board.title} onChange={refreshHandoffs} />
-          <section className="panel"><BoardMembers board={board} onChange={refreshBoards} /></section>
+          <section className="panel"><BoardMembers board={board} onChange={refreshBoards}
+            onInviteNew={admin ? () => setWorkspaceInvite({ boardId: board.id }) : undefined} /></section>
         </div>}
       </section>}
       {!admin && boards?.data && !boards.data.some((entry) => entry.canManageMembers) &&
@@ -310,7 +315,7 @@ function BoardPanel({ boardId, targetCard, boards, onChange, handoffRevision, op
   </>;
 }
 
-function BoardMembers({ board, onChange }: { board: Board; onChange: () => void }) {
+function BoardMembers({ board, onChange, onInviteNew }: { board: Board; onChange: () => void; onInviteNew?: () => void }) {
   const [version, setVersion] = useState(0);
   const path = '/boards/' + board.id + '/members';
   const members = useData<BoardMember[]>(path, version, 'access', true);
@@ -333,6 +338,8 @@ function BoardMembers({ board, onChange }: { board: Board; onChange: () => void 
         <label>Workspace member email<input name="email" type="email" maxLength={254} required /></label>
         <Roles roles={boardRoles} label="Board role" />
       </ActionForm>
+      {onInviteNew ? <button type="button" className="text-button" onClick={onInviteNew}>Invite a new workspace member</button>
+        : <p className="muted">A workspace admin can invite someone new and include this board.</p>}
     </section>
     <details className="settings-actions">
       <summary>Grant access directly</summary>
@@ -348,8 +355,8 @@ function BoardMembers({ board, onChange }: { board: Board; onChange: () => void 
   </div>;
 }
 
-function WorkspaceMembers({ workspace, boards, onChange }: {
-  workspace: Workspace; boards: Board[]; onChange: () => void;
+function WorkspaceMembers({ workspace, boards, onChange, inviteFromBoard }: {
+  workspace: Workspace; boards: Board[]; onChange: () => void; inviteFromBoard?: { boardId: string };
 }) {
   const [version, setVersion] = useState(0);
   const [inviteBoard, setInviteBoard] = useState('');
@@ -357,6 +364,7 @@ function WorkspaceMembers({ workspace, boards, onChange }: {
   const [inviteLink, setInviteLink] = useState<InvitationLink>();
   const [copyNotice, setCopyNotice] = useState('');
   const linkInput = useRef<HTMLInputElement>(null);
+  const invitationSection = useRef<HTMLElement>(null);
   const path = '/workspaces/' + workspace.id;
   const members = useData<Member[]>(path + '/members', version, 'access', true);
   const owner = workspace.role === 'OWNER';
@@ -367,13 +375,22 @@ function WorkspaceMembers({ workspace, boards, onChange }: {
   const successors = members?.data?.filter((member) => member.role !== 'OWNER' && member.status === 'ACTIVE');
   const refresh = () => { setVersion((value) => value + 1); onChange(); };
 
+  useEffect(() => {
+    if (!inviteFromBoard) return;
+    if (owner) setDelivery('link');
+    setInviteBoard(inviteFromBoard.boardId);
+    setInviteLink(undefined);
+    setCopyNotice('');
+    invitationSection.current?.focus();
+  }, [inviteFromBoard, owner]);
+
   return <section className="panel management">
     <h2>Workspace members</h2>
     {members?.error && <p className="error" role="alert">{members.error}</p>}
     {members?.data?.map((member) => <MembershipEditor key={member.userId} member={member}
       roles={roles} path={path + '/members'} scope={'workspace “' + workspace.name + '”'} refresh={refresh}
       editable={member.role !== 'OWNER' && (owner || member.role !== 'ADMIN')} />)}
-    <section className="settings-actions" aria-label={'Invite to ' + workspace.name}>
+    <section className="settings-actions" aria-label={'Invite to ' + workspace.name} ref={invitationSection} tabIndex={-1}>
       <h3>Invite to {workspace.name}</h3>
       <ActionForm className="inline-form" label={linkDelivery ? 'Create invitation link' : 'Send workspace invitation'} resetOnSuccess action={async (data) => {
         const boardId = field(data, 'boardId');

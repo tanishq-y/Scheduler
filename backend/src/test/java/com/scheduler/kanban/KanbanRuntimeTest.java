@@ -202,13 +202,20 @@ class KanbanRuntimeTest {
         String teammate = "new-admin-test";
         var registration = Map.of("username", username, "password", INVITED_PASSWORD,
                 "workspaceName", "New owner workspace", "timeZone", "UTC");
-        try (var owner = new Browser(); var admin = new Browser(); var guest = new Browser()) {
+        try (var owner = new Browser(); var admin = new Browser(); var guest = new Browser(); var priorSession = new Browser()) {
             assertThat(owner.postWithoutCsrf("/registrations").statusCode()).isEqualTo(403);
             assertThat(owner.send("POST", "/registrations", Map.of("username", "existing@example.test", "password", INVITED_PASSWORD,
                     "workspaceName", "Untouched workspace", "timeZone", "UTC")).statusCode()).isEqualTo(422);
             assertThat(owner.send("POST", "/registrations", Map.of("username", username, "password", INVITED_PASSWORD,
                     "workspaceName", "Untouched workspace", "timeZone", "Bad/Zone")).statusCode()).isEqualTo(422);
-            assertThat(owner.send("POST", "/registrations", registration).statusCode()).isEqualTo(201);
+            var registered = owner.send("POST", "/registrations", registration);
+            assertThat(registered.statusCode()).isEqualTo(201);
+            assertThat(registered.headers().firstValue("Cache-Control")).hasValue("no-store");
+            String originalCode = json.readTree(registered.body()).path("code").asText();
+            assertThat(originalCode).matches("[A-Za-z0-9_-]{43}");
+            String storedCode = jdbc.sql("SELECT recovery_code_digest FROM users WHERE email_normalized = :username")
+                    .param("username", username).query(String.class).single();
+            assertThat(storedCode).matches("[a-f0-9]{64}").isNotEqualTo(originalCode);
             assertThat(owner.send("POST", "/registrations", Map.of("username", "NEW-OWNER-TEST", "password", DEMO_PASSWORD,
                     "workspaceName", "Different workspace", "timeZone", "UTC")).statusCode()).isEqualTo(409);
             assertThat(admin.send("POST", "/registrations", Map.of("username", teammate, "password", INVITED_PASSWORD,
@@ -223,6 +230,10 @@ class KanbanRuntimeTest {
             assertThat(owner.status("/boards/" + board("Engineering"))).isEqualTo(404);
             String workspace = "/workspaces/" + ownerWorkspaces.path(0).path("id").asText();
             String board = createdId(owner, workspace + "/boards", Map.of("title", "Public signup isolation board"));
+            var boardOnly = owner.send("POST", workspace + "/invitations", Map.of("email", "nonmember@example.test",
+                    "boardId", board, "boardRole", "VIEWER"));
+            assertThat(boardOnly.statusCode()).isEqualTo(422);
+            assertThat(json.readTree(boardOnly.body()).path("code").asText()).isEqualTo("WORKSPACE_MEMBER_REQUIRED");
             assertThat(owner.send("POST", workspace + "/invitation-links", Map.of("username", "missing-account-test",
                     "workspaceRole", "ADMIN")).statusCode()).isEqualTo(422);
             var invitation = owner.send("POST", workspace + "/invitation-links", Map.of("username", teammate, "workspaceRole", "ADMIN"));
@@ -238,6 +249,36 @@ class KanbanRuntimeTest {
             assertThat(owner.send("POST", "/boards/" + board + "/members", Map.of("username", teammate, "role", "VIEWER"))
                     .statusCode()).isEqualTo(201);
             assertThat(admin.status("/boards/" + board)).isEqualTo(200);
+
+            priorSession.signIn(username, INVITED_PASSWORD);
+            assertThat(guest.send("POST", "/account/recovery-code", Map.of("currentPassword", INVITED_PASSWORD)).statusCode()).isEqualTo(401);
+            assertThat(owner.send("POST", "/account/recovery-code", Map.of("currentPassword", DEMO_PASSWORD)).statusCode()).isEqualTo(422);
+            var rotated = owner.send("POST", "/account/recovery-code", Map.of("currentPassword", INVITED_PASSWORD));
+            assertThat(rotated.statusCode()).isEqualTo(200);
+            assertThat(rotated.headers().firstValue("Cache-Control")).hasValue("no-store");
+            String activeCode = json.readTree(rotated.body()).path("code").asText();
+            assertThat(activeCode).matches("[A-Za-z0-9_-]{43}").isNotEqualTo(originalCode);
+            assertThat(guest.send("POST", "/account/recover", Map.of("username", username, "code", originalCode,
+                    "password", DEMO_PASSWORD)).statusCode()).isEqualTo(422);
+            assertThat(guest.send("POST", "/account/recover", Map.of("username", teammate, "code", activeCode,
+                    "password", DEMO_PASSWORD)).statusCode()).isEqualTo(422);
+
+            var recovery = Map.of("username", username, "code", activeCode, "password", DEMO_PASSWORD);
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor(); var second = new Browser()) {
+                var a = executor.submit(() -> guest.send("POST", "/account/recover", recovery));
+                var b = executor.submit(() -> second.send("POST", "/account/recover", recovery));
+                var responses = List.of(a.get(15, TimeUnit.SECONDS), b.get(15, TimeUnit.SECONDS));
+                assertThat(responses).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(200, 422);
+                var recovered = responses.stream().filter(response -> response.statusCode() == 200).findFirst().orElseThrow();
+                assertThat(recovered.headers().firstValue("Cache-Control")).hasValue("no-store");
+                assertThat(json.readTree(recovered.body()).path("code").asText()).matches("[A-Za-z0-9_-]{43}").isNotEqualTo(activeCode);
+            }
+            assertThat(owner.status("/session")).isEqualTo(401);
+            assertThat(priorSession.status("/session")).isEqualTo(401);
+            assertThat(owner.logIn(username, INVITED_PASSWORD).statusCode()).isEqualTo(401);
+            owner.signIn(username, DEMO_PASSWORD);
+            assertThat(owner.status(workspace + "/members")).isEqualTo(200);
+            assertThat(admin.status("/session")).isEqualTo(200);
         }
     }
 

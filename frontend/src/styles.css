@@ -395,6 +395,9 @@ button { transition: background-color 120ms ease, border-color 120ms ease, color
 .auth-form fieldset { gap: 1rem; }
 .auth-form input, .auth-form button[type=submit] { min-height: 48px; width: 100%; }
 .auth-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; }
+.saved-recovery-code { display: grid; gap: .75rem; margin-block: 1rem; justify-items: start; }
+.saved-recovery-code label { width: 100%; }
+.saved-recovery-code p { margin: 0; }
 .auth-art { position: relative; min-width: 0; min-height: 100%; background: var(--navy); isolation: isolate; display: flex; align-items: flex-end; overflow: hidden; }
 .auth-art > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; animation: iris-enter 760ms cubic-bezier(.18,.68,.22,1) both; }
 .auth-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, rgb(21 23 46 / 92%) 100%); pointer-events: none; z-index: 1; }

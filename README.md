@@ -100,7 +100,7 @@ KANBAN_DEMO_PASSWORD=replace-with-your-local-demo-passphrase
 docker compose up --build --detach --wait
 ```
 
-When startup completes, the readiness endpoint reports `UP`. Flyway applies all seven migrations, and the `demo` profile seeds the fictional workspaces, boards, and accounts on first creation. Sign in with the demo passphrase from `.env`. Changing that setting affects the first seed of a fresh demo. Use `docker compose logs --tail 100 app` to check startup progress.
+When startup completes, the readiness endpoint reports `UP`. Flyway applies the database migrations, and the `demo` profile seeds the fictional workspaces, boards, and accounts on first creation. Sign in with the demo passphrase from `.env`. Changing that setting affects the first seed of a fresh demo. Use `docker compose logs --tail 100 app` to check startup progress.
 
 | Local endpoint | Purpose |
 | --- | --- |
@@ -128,6 +128,8 @@ To publish the frontend on Vercel, import this repository with `frontend` as the
 On Railway, use Resend's HTTPS API to deliver invitations and password resets. Point `KANBAN_PUBLIC_URL` to the Vercel site so emailed links open the hosted app. [Railway and Resend setup](java-kanban-release-runbook.md#set-up-resend-on-railway)
 
 Choose **Create account** on the sign-in page to start a workspace with a username and password. Workspace owners can create additional workspaces from the sidebar. To invite an administrator, go to **Settings → Workspace members**, choose **Admin** and **Create a private link**, and share it privately with the intended recipient. [Workspace and admin setup](java-kanban-release-runbook.md#create-a-workspace-and-invite-an-admin)
+
+Username accounts can reset a forgotten password with a saved recovery code. Save the code shown after signup, or generate a new one from **Manage recovery code** while signed in. From the sign-in page, choose **Forgot your password? → Use a recovery code** to reset the password. [Recovery steps](java-kanban-release-runbook.md#recover-a-username-account)
 
 The base Compose stack runs the app, PostgreSQL, RustFS, and Mailpit. The staging overlay adds Nginx for HTTPS and keeps PostgreSQL, RustFS, and SMTP on the Compose network. The release rehearsal used `https://127.0.0.1:18643/` with a locally trusted CA. The runbook explains how to reproduce that setup with your own credentials and available loopback ports. [HTTPS staging setup](java-kanban-release-runbook.md#staging-environment)
 

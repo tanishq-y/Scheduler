@@ -21,14 +21,14 @@ export function SignIn({ onSignedIn, secondaryAction, defaultLogin }: {
   );
 }
 
-export function CreateAccount({ onCreated }: { onCreated: (username: string, session?: Session) => void }) {
+export function CreateAccount({ onCreated }: { onCreated: (username: string, session?: Session, code?: string) => void }) {
   return <ActionForm label="Create account" action={async (data) => {
     const username = field(data, 'username').trim().toLowerCase();
     const password = field(data, 'password');
-    await send('/registrations', { username, password, workspaceName: field(data, 'workspaceName').trim(),
+    const recovery = await send<{ code: string }>('/registrations', { username, password, workspaceName: field(data, 'workspaceName').trim(),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
     const session = await startSession(username, password).catch(() => undefined);
-    onCreated(username, session);
+    onCreated(username, session, recovery?.code);
   }}>
     <label>Username<input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required
       minLength={3} maxLength={32} pattern={'[A-Za-z][A-Za-z0-9_\\-]{2,31}'} aria-describedby="username-format" />
@@ -36,8 +36,51 @@ export function CreateAccount({ onCreated }: { onCreated: (username: string, ses
     </label>
     <label>Workspace name<input name="workspaceName" maxLength={120} required /></label>
     <NewPassword />
-    <p className="muted">Save your password. Username accounts do not have email password recovery.</p>
   </ActionForm>;
+}
+
+export function ManageRecoveryCode({ onCode }: { onCode: (code: string) => void }) {
+  return <ActionForm label="Generate recovery code" action={async (data) => {
+    const recovery = await send<{ code: string }>('/account/recovery-code', { currentPassword: field(data, 'password') });
+    onCode(recovery.code);
+  }}>
+    <p className="muted">Confirm your password to generate a recovery code. This replaces any previous code.</p>
+    <label>Current password<input name="password" type="password" autoComplete="current-password" maxLength={72} required /></label>
+  </ActionForm>;
+}
+
+export function RecoverUsername({ onRecovered }: { onRecovered: (username: string, code: string) => void }) {
+  return <ActionForm label="Reset password" action={async (data) => {
+    const username = field(data, 'username').trim().toLowerCase();
+    const recovery = await send<{ code: string }>('/account/recover', {
+      username, code: field(data, 'code').trim(), password: field(data, 'password'),
+    });
+    onRecovered(username, recovery.code);
+  }}>
+    <label>Username<input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={32} required /></label>
+    <label>Recovery code<input name="code" autoCapitalize="none" autoComplete="off" spellCheck={false} required /></label>
+    <NewPassword />
+  </ActionForm>;
+}
+
+export function SavedRecoveryCode({ code }: { code: string }) {
+  const [notice, setNotice] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  return <div className="saved-recovery-code">
+    <p>Save this code somewhere safe. It can reset your password once, and this is the only time it is shown.</p>
+    <label>Recovery code<input ref={input} value={code} readOnly spellCheck={false} onFocus={(event) => event.target.select()} /></label>
+    <button type="button" className="action-control action-secondary" onClick={async () => {
+      try {
+        await navigator.clipboard.writeText(code);
+        setNotice('Recovery code copied.');
+      } catch {
+        input.current?.focus();
+        input.current?.select();
+        setNotice('The code is selected. Copy it using your device controls.');
+      }
+    }}>Copy recovery code</button>
+    {notice && <p role="status">{notice}</p>}
+  </div>;
 }
 
 export function RequestReset() {

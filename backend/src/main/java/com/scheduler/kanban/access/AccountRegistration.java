@@ -17,23 +17,28 @@ class AccountRegistration {
     private final JdbcClient jdbc;
     private final PasswordEncoder passwords;
     private final Directory directory;
+    private final AccountLinks links;
 
-    AccountRegistration(JdbcClient jdbc, PasswordEncoder passwords, Directory directory) {
+    AccountRegistration(JdbcClient jdbc, PasswordEncoder passwords, Directory directory, AccountLinks links) {
         this.jdbc = jdbc;
         this.passwords = passwords;
         this.directory = directory;
+        this.links = links;
     }
 
     @Transactional
-    void register(String username, String password, String workspaceName, String timeZone) {
+    String register(String username, String password, String workspaceName, String timeZone) {
+        String recoveryCode = links.newToken();
         // The existing unique identity column supports both email addresses and usernames without an @ sign.
         UUID account = jdbc.sql("""
-                INSERT INTO users (id, email_normalized, password_hash) VALUES (:id, :login, :hash)
+                INSERT INTO users (id, email_normalized, password_hash, recovery_code_digest) VALUES (:id, :login, :hash, :digest)
                 ON CONFLICT (email_normalized) DO NOTHING RETURNING id
                 """).param("id", UUID.randomUUID()).param("login", AccountLinks.normalizeLogin(username))
                 .param("hash", passwords.encode(AccountLinks.requirePassword(password)))
+                .param("digest", AccountLinks.digest(recoveryCode))
                 .query(UUID.class).optional().orElseThrow(() -> conflict("USERNAME_UNAVAILABLE",
                         "That username is already in use. If it belongs to you, sign in."));
         directory.createInitialWorkspace(account, workspaceName, timeZone);
+        return recoveryCode;
     }
 }

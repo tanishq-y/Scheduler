@@ -9,7 +9,9 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -46,10 +48,10 @@ class IdentityController {
     }
 
     @PostMapping("/registrations")
-    @ResponseStatus(HttpStatus.CREATED)
-    void register(@Valid @RequestBody Registration request, @AuthenticationPrincipal AccountPrincipal actor) {
+    ResponseEntity<RecoveryCode> register(@Valid @RequestBody Registration request, @AuthenticationPrincipal AccountPrincipal actor) {
         if (actor != null) throw conflict("ALREADY_SIGNED_IN", "Sign out before creating another account.");
-        registration.register(request.username(), request.password(), request.workspaceName().strip(), request.timeZone().strip());
+        String code = registration.register(request.username(), request.password(), request.workspaceName().strip(), request.timeZone().strip());
+        return recoveryResponse(HttpStatus.CREATED, code);
     }
 
     @PostMapping("/invitations/accept")
@@ -68,6 +70,27 @@ class IdentityController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void resetPassword(@Valid @RequestBody ResetConfirmation request, HttpServletRequest servletRequest) {
         links.resetPassword(request.token(), request.password());
+        invalidateSession(servletRequest);
+    }
+
+    @PostMapping("/account/recovery-code")
+    ResponseEntity<RecoveryCode> replaceRecoveryCode(@Valid @RequestBody RecoveryCodeRequest request,
+            @AuthenticationPrincipal AccountPrincipal actor) {
+        return recoveryResponse(HttpStatus.OK, links.replaceRecoveryCode(actor, request.currentPassword()));
+    }
+
+    @PostMapping("/account/recover")
+    ResponseEntity<RecoveryCode> recoverUsername(@Valid @RequestBody RecoveryRequest request, HttpServletRequest servletRequest) {
+        String code = links.recoverUsername(AccountLinks.normalizeLogin(request.username()), request.code(), request.password());
+        invalidateSession(servletRequest);
+        return recoveryResponse(HttpStatus.OK, code);
+    }
+
+    private static ResponseEntity<RecoveryCode> recoveryResponse(HttpStatus status, String code) {
+        return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(new RecoveryCode(code));
+    }
+
+    private static void invalidateSession(HttpServletRequest servletRequest) {
         HttpSession session = servletRequest.getSession(false);
         if (session != null) {
             session.invalidate();
@@ -83,4 +106,8 @@ class IdentityController {
     record ResetRequest(@NotBlank @Email @Size(max = 254) String email) {}
     record ResetConfirmation(@NotBlank @Pattern(regexp = LINK_TOKEN) String token,
             @NotBlank @Size(min = 12, max = 72) String password) {}
+    record RecoveryCode(String code) {}
+    record RecoveryCodeRequest(@NotBlank @Size(max = 72) String currentPassword) {}
+    record RecoveryRequest(@NotBlank @Pattern(regexp = AccountRegistration.USERNAME) String username,
+            @NotBlank @Pattern(regexp = LINK_TOKEN) String code, @NotBlank @Size(min = 12, max = 72) String password) {}
 }

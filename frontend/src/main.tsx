@@ -2,7 +2,7 @@ import { StrictMode, useCallback, useEffect, useLayoutEffect, useRef, useState }
 import { createRoot } from 'react-dom/client';
 import { ApiError, errorMessage, get, send, type Session } from './api';
 import { Directory } from './directory';
-import { AcceptInvite, CreateAccount, RequestReset, ResetPassword, SignIn } from './identity';
+import { AcceptInvite, CreateAccount, ManageRecoveryCode, RecoverUsername, RequestReset, ResetPassword, SavedRecoveryCode, SignIn } from './identity';
 import { LiveUpdates } from './live-updates';
 import { confirmDiscardEdits, RetainedEdits } from './versioned-edit';
 import './styles.css';
@@ -17,12 +17,13 @@ if (url.hash && (linkView === 'invite' || linkView === 'reset')) {
   history.replaceState(null, '', url.pathname + url.search);
 }
 
-type Page = 'home' | 'register' | 'forgot' | 'invite' | 'reset';
+type Page = 'home' | 'register' | 'forgot' | 'invite' | 'reset' | 'manage-recovery' | 'recover' | 'save-recovery';
 
 function App() {
   const [session, setSession] = useState<Session | null>();
   const [page, setPage] = useState<Page>(linkView === 'invite' || linkView === 'reset' ? linkView : 'home');
   const [signInName, setSignInName] = useState<string>();
+  const [recoveryCode, setRecoveryCode] = useState('');
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
   const [expired, setExpired] = useState(false);
@@ -64,17 +65,28 @@ function App() {
     try {
       await send('/session/logout');
       edits.current = undefined;
+      setRecoveryCode('');
       setSession(null);
+      if (page === 'manage-recovery' || page === 'save-recovery') setPage('home');
     } catch (error) {
       setFailure(errorMessage(error));
     }
   }
 
   const workspace = !!session && page === 'home';
+  function showRecoveryCode(code: string) {
+    setRecoveryCode(code);
+    setPage('save-recovery');
+  }
+
   return <>
     <header className="topbar">
       <a href="/" className="brand"><img src={relayMark} alt="" width="32" height="32" />Scheduler</a>
-      {session && <div className="account"><span>{session.email}</span><button className="text-button" onClick={signOut}>Sign out</button></div>}
+      {session && <div className="account"><span>{session.email}</span>
+        {workspace && !session.email.includes('@') && <button className="text-button" onClick={() => {
+          if (confirmDiscardEdits()) setPage('manage-recovery');
+        }}>Manage recovery code</button>}
+        <button className="text-button" onClick={signOut}>Sign out</button></div>}
     </header>
     <main className={workspace ? 'workspace-shell' : 'auth-shell'}>
       <div className={workspace ? 'workspace-main' : 'auth-form'}>
@@ -89,14 +101,34 @@ function App() {
             finishLink('Password updated. Sign in with your new password.');
           }} /><button className="text-button" onClick={() => setPage('forgot')}>Request a new link</button></>
         : page === 'forgot' ? <><h1 ref={authHeading} tabIndex={-1}>Reset your password</h1><RequestReset />
-            <button className="text-button" onClick={() => setPage('home')}>Back to sign in</button></>
+            <div className="auth-actions"><button className="action-control action-secondary" onClick={() => setPage('recover')}>Use a recovery code</button>
+              <button className="text-button" onClick={() => setPage('home')}>Back to sign in</button></div></>
+        : page === 'recover' ? <><h1 ref={authHeading} tabIndex={-1}>Recover a username account</h1>
+            <RecoverUsername onRecovered={(username, code) => {
+              setSession(null);
+              setExpired(false);
+              setSignInName(username);
+              setNotice('Password updated. Your previous sessions were signed out.');
+              showRecoveryCode(code);
+            }} />
+            <button className="text-button" onClick={() => setPage('forgot')}>Back to password reset</button></>
+        : page === 'manage-recovery' && session ? <><h1 ref={authHeading} tabIndex={-1}>Manage recovery code</h1>
+            <ManageRecoveryCode onCode={showRecoveryCode} />
+            <button className="text-button" onClick={() => setPage('home')}>Back to workspace</button></>
+        : page === 'save-recovery' ? <><h1 ref={authHeading} tabIndex={-1}>Save your recovery code</h1>
+            <SavedRecoveryCode code={recoveryCode} />
+            <button className="action-control action-primary" onClick={() => {
+              setRecoveryCode('');
+              setPage('home');
+            }}>{session ? 'Continue to workspace' : 'Back to sign in'}</button></>
         : page === 'register' ? <><h1 ref={authHeading} tabIndex={-1}>Create your account</h1>
             <p className="auth-intro">Choose a username and name your first workspace.</p>
-            <CreateAccount onCreated={(username, current) => {
+            <CreateAccount onCreated={(username, current, code) => {
               setSignInName(username);
-              setPage('home');
               if (current) acceptSession(current);
               else setNotice('Account created. Sign in with your username.');
+              if (code) showRecoveryCode(code);
+              else setPage('home');
             }} />
             <button className="text-button" onClick={() => setPage('home')}>Back to sign in</button></>
         : session ? <RetainedEdits.Provider value={edits.current?.values}><LiveUpdates onExpired={expireSession}><Directory account={session.email} /></LiveUpdates></RetainedEdits.Provider>

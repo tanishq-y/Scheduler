@@ -119,7 +119,10 @@ async function restore(directory) {
     await compose('exec', '-T', 'db', 'sh', '-c',
       'psql --set=ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"', 'scheduler-restore',
       'DELETE FROM spring_session; UPDATE invitations SET consumed_at = clock_timestamp() WHERE consumed_at IS NULL; '
-      + 'UPDATE password_reset_tokens SET consumed_at = clock_timestamp() WHERE consumed_at IS NULL;');
+      + 'UPDATE password_reset_tokens SET consumed_at = clock_timestamp() WHERE consumed_at IS NULL; '
+      + 'DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = \'public\' '
+      + 'AND table_name = \'users\' AND column_name = \'recovery_code_digest\') THEN '
+      + 'UPDATE public.users SET recovery_code_digest = NULL WHERE recovery_code_digest IS NOT NULL; END IF; END $$;');
   } finally {
     await compose('exec', '-T', 'db', 'rm', '-f', dumpPath);
   }

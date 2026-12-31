@@ -163,7 +163,47 @@ class AccountLinks {
                 UPDATE password_reset_tokens SET consumed_at = clock_timestamp()
                 WHERE user_id = :user AND consumed_at IS NULL
                 """).param("user", member).update();
-        jdbc.sql("DELETE FROM spring_session WHERE principal_name = :email").param("email", email).update();
+        revokeSessions(email);
+    }
+
+    @Transactional
+    String replaceRecoveryCode(AccountPrincipal actor, String currentPassword) {
+        if (actor.getUsername().contains("@")) {
+            throw invalid("RECOVERY_CODE_UNAVAILABLE", "This account uses email password recovery.");
+        }
+        String passwordHash = jdbc.sql("""
+                SELECT password_hash FROM users WHERE id = :actor AND status = 'ACTIVE'
+                  AND session_version = :version FOR UPDATE
+                """).param("actor", actor.id()).param("version", actor.sessionVersion())
+                .query(String.class).optional().orElseThrow(() -> forbidden());
+        if (currentPassword.getBytes(StandardCharsets.UTF_8).length > 72 || !passwords.matches(currentPassword, passwordHash)) {
+            throw invalid("INCORRECT_CURRENT_PASSWORD", "The current password is incorrect.");
+        }
+        String code = newToken();
+        jdbc.sql("UPDATE users SET recovery_code_digest = :digest WHERE id = :actor")
+                .param("digest", digest(code)).param("actor", actor.id()).update();
+        return code;
+    }
+
+    @Transactional
+    String recoverUsername(String username, String code, String password) {
+        String newHash = passwords.encode(requirePassword(password));
+        String replacement = newToken();
+        int changed = jdbc.sql("""
+                UPDATE users SET password_hash = :hash, recovery_code_digest = :replacement,
+                    session_version = session_version + 1
+                WHERE email_normalized = :username AND status = 'ACTIVE' AND recovery_code_digest = :existing
+                """).param("hash", newHash).param("replacement", digest(replacement))
+                .param("username", username).param("existing", digest(code)).update();
+        if (changed != 1) {
+            throw invalid("RECOVERY_CODE_INVALID", "The username or recovery code is incorrect, or the code has already been used.");
+        }
+        revokeSessions(username);
+        return replacement;
+    }
+
+    private void revokeSessions(String login) {
+        jdbc.sql("DELETE FROM spring_session WHERE principal_name = :login").param("login", login).update();
     }
 
     private void verifyIssuer(UUID actor, UUID workspace, WorkspaceRole role, UUID board) {
@@ -197,7 +237,7 @@ class AccountLinks {
         }
     }
 
-    private String newToken() {
+    String newToken() {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

@@ -41,8 +41,10 @@ import tools.jackson.databind.ObjectMapper;
 class IdentitySecurity {
 
     private static final String REGISTRATIONS = "/api/v1/registrations";
+    private static final String RECOVERY_RESET = "/api/v1/account/recover";
+    private static final String RECOVERY_ROTATE = "/api/v1/account/recovery-code";
     private static final Set<String> PUBLIC_COMMANDS = Set.of("/api/v1/session", "/api/v1/invitations/accept",
-            "/api/v1/password-resets", "/api/v1/password-resets/confirm", REGISTRATIONS);
+            "/api/v1/password-resets", "/api/v1/password-resets/confirm", REGISTRATIONS, RECOVERY_RESET);
 
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -106,7 +108,7 @@ class IdentitySecurity {
     private static final class AttemptLimit extends OncePerRequestFilter {
         private static final Duration WINDOW = Duration.ofMinutes(5);
         private static final int LINK_LIMIT = 20;
-        private static final int REGISTRATION_LIMIT = 5;
+        private static final int ACCOUNT_CHANGE_LIMIT = 5;
         private final Cache<String, AtomicInteger> attempts = Caffeine.newBuilder()
                 .maximumSize(8192).expireAfterWrite(WINDOW).build();
         private final ObjectMapper json;
@@ -119,7 +121,8 @@ class IdentitySecurity {
 
         @Override
         protected boolean shouldNotFilter(HttpServletRequest request) {
-            return !"POST".equals(request.getMethod()) || !PUBLIC_COMMANDS.contains(request.getServletPath());
+            String path = request.getServletPath();
+            return !"POST".equals(request.getMethod()) || !(PUBLIC_COMMANDS.contains(path) || RECOVERY_ROTATE.equals(path));
         }
 
         @Override
@@ -129,7 +132,7 @@ class IdentitySecurity {
             String key = request.getRemoteAddr() + ":" + path;
             int limit = switch (path) {
                 case "/api/v1/session" -> signInLimit;
-                case REGISTRATIONS -> REGISTRATION_LIMIT;
+                case REGISTRATIONS, RECOVERY_RESET, RECOVERY_ROTATE -> ACCOUNT_CHANGE_LIMIT;
                 default -> LINK_LIMIT;
             };
             if (attempts.get(key, ignored -> new AtomicInteger()).incrementAndGet() > limit) {
