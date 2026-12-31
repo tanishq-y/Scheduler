@@ -2,8 +2,11 @@ package com.scheduler.kanban.access;
 
 import static com.scheduler.kanban.api.ApiProblem.conflict;
 import static com.scheduler.kanban.api.ApiProblem.forbidden;
+import static com.scheduler.kanban.api.ApiProblem.invalid;
 import static com.scheduler.kanban.api.ApiProblem.missing;
 
+import java.time.DateTimeException;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
@@ -41,6 +44,42 @@ class Directory {
                 WHERE wm.user_id = :actor AND wm.status = 'ACTIVE' AND w.archived_at IS NULL
                 ORDER BY w.name, w.id
                 """).param("actor", actor).query(WorkspaceView.class).list();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    WorkspaceView createWorkspace(UUID actor, UUID workspace, String name, String timeZone) {
+        jdbc.sql("""
+                SELECT wm.workspace_id FROM workspace_memberships wm
+                JOIN users u ON u.id = wm.user_id AND u.status = 'ACTIVE'
+                JOIN workspaces w ON w.id = wm.workspace_id AND w.archived_at IS NULL
+                WHERE wm.user_id = :actor AND wm.role = 'OWNER' AND wm.status = 'ACTIVE'
+                ORDER BY wm.workspace_id LIMIT 1 FOR SHARE OF wm
+                """).param("actor", actor).query(UUID.class).optional().orElseThrow(() -> forbidden());
+        String zone;
+        try {
+            zone = ZoneId.of(timeZone).getId();
+        } catch (DateTimeException exception) {
+            throw invalid("INVALID_TIME_ZONE", "Enter a valid time zone, such as UTC or Asia/Kolkata.");
+        }
+        int inserted = jdbc.sql("""
+                INSERT INTO workspaces (id, name, time_zone) VALUES (:workspace, :name, :zone)
+                ON CONFLICT (id) DO NOTHING
+                """).param("workspace", workspace).param("name", name).param("zone", zone).update();
+        if (inserted == 0) {
+            boolean same = jdbc.sql("""
+                    SELECT EXISTS (SELECT 1 FROM workspaces w JOIN active_workspace_members wm ON wm.workspace_id = w.id
+                    WHERE w.id = :workspace AND w.name = :name AND w.time_zone = :zone
+                      AND wm.user_id = :actor AND wm.role = 'OWNER')
+                    """).param("workspace", workspace).param("name", name).param("zone", zone)
+                    .param("actor", actor).query(Boolean.class).single();
+            if (!same) throw conflict("WORKSPACE_ID_CONFLICT", "This workspace could not be created with that request.");
+        } else {
+            jdbc.sql("""
+                    INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES (:workspace, :actor, 'OWNER')
+                    """).param("workspace", workspace).param("actor", actor).update();
+            outbox.accountAccess(actor, actor);
+        }
+        return new WorkspaceView(workspace, name, zone, WorkspaceRole.OWNER);
     }
 
     List<BoardView> boards(UUID actor, UUID workspace) {

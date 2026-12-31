@@ -43,12 +43,13 @@ class AccountLinks {
 
     @Transactional
     Link issueInvitation(UUID actor, UUID workspace, String email, WorkspaceRole workspaceRole,
-            UUID board, BoardRole boardRole) {
+            UUID board, BoardRole boardRole, boolean ownerLink) {
         if ((board == null) != (boardRole == null) || (workspaceRole == null && board == null)
                 || workspaceRole == WorkspaceRole.OWNER) {
             throw invalid("INVALID_GRANT", "Choose a workspace role, a board and board role, or both.");
         }
         policy.lockWorkspace(workspace);
+        if (ownerLink && policy.workspace(actor, workspace) != WorkspaceRole.OWNER) throw forbidden();
         verifyIssuer(actor, workspace, workspaceRole, board);
         if (workspaceRole == null) {
             directory.activeWorkspaceMember(workspace, email);

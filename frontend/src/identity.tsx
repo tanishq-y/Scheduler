@@ -38,12 +38,12 @@ export function AcceptInvite({ token, session, onSignedIn, onSwitchAccount, onAc
   useLayoutEffect(() => { if (existing && !session) signInHeading.current?.focus(); }, [existing, session]);
   if (!token || unavailable) {
     return <p className="error" role="alert">{unavailable ? 'This invitation expired, was already used, or is invalid. Ask an administrator for a new invitation.'
-      : 'Open the full invitation link from your email, or ask an administrator for a new one.'}</p>;
+      : 'Open the full invitation link you received, or ask an administrator for a new one.'}</p>;
   }
   if (!session && existing) {
     return <>
       <h2 ref={signInHeading} tabIndex={-1}>Sign in to accept this invitation</h2>
-      <p>Use the email that received the invitation.</p>
+      <p>Use the email address the invitation was created for.</p>
       <SignIn onSignedIn={onSignedIn} secondaryAction={
         <button type="button" className="action-control action-secondary" onClick={() => setExisting(false)}>Create an account</button>
       } />

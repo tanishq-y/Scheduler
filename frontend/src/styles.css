@@ -412,6 +412,14 @@ button { transition: background-color 120ms ease, border-color 120ms ease, color
 .sidebar a.nav-button:hover { background: #242740; color: #fff; }
 .sidebar .nav-button[aria-current] { color: #fff; background: #302953; box-shadow: inset 3px 0 #aba0ff; }
 .sidebar a:focus-visible { outline-color: #a39aff; }
+.workspace-creation { padding-inline: var(--space-3); }
+.workspace-creation summary { display: list-item; align-content: center; min-height: var(--touch-target); cursor: pointer; }
+.workspace-creation form { margin-block-start: var(--space-2); }
+.workspace-creation input { width: 100%; }
+.invitation-link { display: grid; gap: var(--space-2); justify-items: start; }
+.invitation-link label { width: 100%; min-width: 0; }
+.invitation-link input { width: 100%; }
+.invitation-link p { margin: 0; overflow-wrap: anywhere; }
 .live-controls { margin-bottom: .75rem; flex-wrap: wrap; }
 .connection-status { color: var(--muted); font-size: var(--text-meta); display: inline-flex; gap: .45rem; align-items: center; }
 .connection-status::before { content: ''; width: 7px; height: 7px; background: currentColor; border-radius: 50%; flex-shrink: 0; }

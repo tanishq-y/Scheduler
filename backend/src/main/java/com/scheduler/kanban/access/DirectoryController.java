@@ -11,7 +11,9 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -39,6 +41,13 @@ class DirectoryController {
     @GetMapping("/workspaces")
     List<Directory.WorkspaceView> workspaces(@AuthenticationPrincipal AccountPrincipal actor) {
         return directory.workspaces(actor.id());
+    }
+
+    @PostMapping("/workspaces")
+    @ResponseStatus(HttpStatus.CREATED)
+    Directory.WorkspaceView createWorkspace(@AuthenticationPrincipal AccountPrincipal actor,
+            @Valid @RequestBody CreateWorkspace request) {
+        return directory.createWorkspace(actor.id(), request.id(), request.name().strip(), request.timeZone().strip());
     }
 
     @GetMapping("/workspaces/{workspace}/boards")
@@ -79,8 +88,17 @@ class DirectoryController {
     void invite(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID workspace,
             @Valid @RequestBody InvitationRequest request) {
         AccountLinks.Link link = links.issueInvitation(actor.id(), workspace, AccountLinks.normalizeEmail(request.email()),
-                request.workspaceRole(), request.boardId(), request.boardRole());
+                request.workspaceRole(), request.boardId(), request.boardRole(), false);
         mail.invitation(link);
+    }
+
+    @PostMapping("/workspaces/{workspace}/invitation-links")
+    ResponseEntity<InvitationLink> invitationLink(@AuthenticationPrincipal AccountPrincipal actor, @PathVariable UUID workspace,
+            @Valid @RequestBody InvitationRequest request) {
+        AccountLinks.Link link = links.issueInvitation(actor.id(), workspace, AccountLinks.normalizeEmail(request.email()),
+                request.workspaceRole(), request.boardId(), request.boardRole(), true);
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
+                .body(new InvitationLink(link.email(), mail.invitationUrl(link)));
     }
 
     @GetMapping("/boards/{board}")
@@ -108,6 +126,8 @@ class DirectoryController {
                 request.expectedRole(), request.expectedStatus());
     }
 
+    record CreateWorkspace(@NotNull UUID id, @NotBlank @Size(max = 120) String name,
+            @NotBlank @Size(max = 80) String timeZone) {}
     record CreateBoard(@NotBlank @Size(max = 120) String title) {}
     record WorkspaceChange(@NotNull WorkspaceRole role, @NotNull MembershipStatus status,
             WorkspaceRole expectedRole, MembershipStatus expectedStatus) {}
@@ -117,4 +137,5 @@ class DirectoryController {
             BoardRole expectedRole, MembershipStatus expectedStatus) {}
     record InvitationRequest(@NotBlank @Email @Size(max = 254) String email,
             WorkspaceRole workspaceRole, UUID boardId, BoardRole boardRole) {}
+    record InvitationLink(String email, String url) {}
 }

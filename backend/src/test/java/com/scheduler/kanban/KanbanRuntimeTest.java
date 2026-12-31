@@ -197,6 +197,50 @@ class KanbanRuntimeTest {
     }
 
     @Test
+    void createsIsolatedWorkspacesAndOnboardsAnAdminWithoutEmail() throws Exception {
+        String workspaceId = UUID.randomUUID().toString();
+        String workspace = "/workspaces/" + workspaceId;
+        String email = "new-workspace-admin@example.test";
+        var creation = Map.of("id", workspaceId, "name", "Onboarding integration", "timeZone", "UTC");
+        try (var owner = new Browser(); var outsider = new Browser(); var invitee = new Browser()) {
+            owner.signIn("nila@example.test", DEMO_PASSWORD);
+            outsider.signIn("meera@example.test", DEMO_PASSWORD);
+            assertThat(outsider.send("POST", "/workspaces", creation).statusCode()).isEqualTo(403);
+            var created = owner.send("POST", "/workspaces", creation);
+            assertThat(created.statusCode()).isEqualTo(201);
+            assertThat(json.readTree(created.body()).path("role").asText()).isEqualTo("OWNER");
+            assertThat(owner.send("POST", "/workspaces", creation).body()).isEqualTo(created.body());
+            assertThat(owner.send("POST", "/workspaces", Map.of("id", workspaceId, "name", "Changed name",
+                    "timeZone", "UTC")).statusCode()).isEqualTo(409);
+            assertThat(outsider.status(workspace + "/boards")).isEqualTo(404);
+            assertThat(owner.get(workspace + "/boards").body()).isEqualTo("[]");
+            String board = createdId(owner, workspace + "/boards", Map.of("title", "Private onboarding board"));
+
+            var grant = Map.of("email", email, "workspaceRole", "ADMIN");
+            assertThat(outsider.send("POST", "/workspaces/" + workspace("Release Pilot") + "/invitation-links", grant)
+                    .statusCode()).isEqualTo(403);
+            var link = owner.send("POST", workspace + "/invitation-links", grant);
+            assertThat(link.statusCode()).isEqualTo(201);
+            assertThat(link.headers().firstValue("Cache-Control")).hasValue("no-store");
+            URI url = URI.create(json.readTree(link.body()).path("url").asText());
+            assertThat(url.getRawQuery()).isEqualTo("view=invite");
+            assertThat(url.getFragment()).startsWith("token=");
+            var acceptance = Map.of("token", url.getFragment().substring("token=".length()), "password", INVITED_PASSWORD);
+            assertThat(invitee.send("POST", "/invitations/accept", acceptance).statusCode()).isEqualTo(204);
+            assertThat(invitee.send("POST", "/invitations/accept", acceptance).statusCode()).isEqualTo(422);
+            invitee.signIn(email, INVITED_PASSWORD);
+            var workspaces = json.readTree(invitee.get("/workspaces").body());
+            assertThat(workspaces.size()).isEqualTo(1);
+            assertThat(workspaces.path(0).path("id").asText()).isEqualTo(workspaceId);
+            assertThat(workspaces.path(0).path("role").asText()).isEqualTo("ADMIN");
+            assertThat(invitee.status(workspace + "/members")).isEqualTo(200);
+            assertThat(invitee.status("/boards/" + board)).isEqualTo(404);
+            assertThat(invitee.send("POST", "/workspaces", creation).statusCode()).isEqualTo(403);
+            assertThat(invitee.send("POST", workspace + "/invitation-links", grant).statusCode()).isEqualTo(403);
+        }
+    }
+
+    @Test
     void expiredInvitationReturnsAnActionableError() throws Exception {
         String email = "expired@example.test";
         try (var admin = new Browser(); var visitor = new Browser()) {

@@ -59,7 +59,7 @@ class LinkMail {
 
     void invitation(AccountLinks.Link link) {
         try {
-            send(link, "invite", "Your Kanban invitation", "Accept your invitation within 24 hours.");
+            send(link, invitationUrl(link), "Your Kanban invitation", "Accept your invitation within 24 hours.");
         } catch (MailException | RestClientException failure) {
             log.warn("Invitation email delivery failed");
             throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE, "MAIL_UNAVAILABLE", "The invitation email could not be sent. Try again later.");
@@ -68,14 +68,22 @@ class LinkMail {
 
     void reset(AccountLinks.Link link) {
         try {
-            send(link, "reset", "Reset your Kanban password", "Use this link within 30 minutes to reset your password.");
+            send(link, linkUrl("reset", link), "Reset your Kanban password", "Use this link within 30 minutes to reset your password.");
         } catch (MailException | RestClientException failure) {
             log.warn("Password reset email delivery failed");
         }
     }
 
-    private void send(AccountLinks.Link link, String view, String subject, String instruction) {
-        String text = instruction + "\n\n" + origin + "/?view=" + view + "#token=" + link.token();
+    String invitationUrl(AccountLinks.Link link) {
+        return linkUrl("invite", link);
+    }
+
+    private String linkUrl(String view, AccountLinks.Link link) {
+        return origin + "/?view=" + view + "#token=" + link.token();
+    }
+
+    private void send(AccountLinks.Link link, String url, String subject, String instruction) {
+        String text = instruction + "\n\n" + url;
         if (resend != null) {
             resend.post().uri("/emails").contentType(MediaType.APPLICATION_JSON)
                     .body(new ResendEmail(from, List.of(link.email()), subject, text))

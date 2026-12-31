@@ -7,7 +7,7 @@ import { HandoffInbox, HandoffReview } from './handoff-inbox';
 import { Kanban } from './kanban';
 import { Notifications, type Notification } from './notifications';
 import { StatusBadge } from './status-badge';
-import { useData } from './use-data';
+import { useData, useRefreshableData } from './use-data';
 import { confirmDiscardEdits, EditConflict, useVersionedEdit } from './versioned-edit';
 import { useWorkspaceRoute, workspaceHref, workspaceViews, type WorkspaceRoute } from './workspace-route';
 
@@ -19,6 +19,7 @@ type Board = {
 };
 type Member = { userId: string; email: string; role: WorkspaceRole; status: 'ACTIVE' | 'SUSPENDED' };
 type BoardMember = Member & { workspaceRole: WorkspaceRole; workspaceActive: boolean };
+type InvitationLink = { email: string; url: string };
 
 const boardRoles: BoardRole[] = ['MEMBER', 'VIEWER', 'ADMIN'];
 const roleRank: Record<WorkspaceRole, number> = { VIEWER: 0, MEMBER: 1, ADMIN: 2, OWNER: 3 };
@@ -41,8 +42,11 @@ export function Directory({ account }: { account: string }) {
   const notificationTrigger = useRef<HTMLElement | null>(null);
   const focusBoardFromNotice = useRef(false);
   const workspaceView = useRef<HTMLDivElement>(null);
-  const workspaces = useData<Workspace[]>('/workspaces', workspaceVersion, 'access', true);
+  const workspaceForm = useRef<HTMLDetailsElement>(null);
+  const workspaceRequest = useRef<{ id: string; name: string; timeZone: string } | undefined>(undefined);
+  const { result: workspaces, reload: reloadWorkspaces } = useRefreshableData<Workspace[]>('/workspaces', workspaceVersion, 'access', true);
   const current = route.workspace ? workspaces?.data?.find(({ id }) => id === route.workspace) : workspaces?.data?.[0];
+  const canCreateWorkspace = workspaces?.data?.some(({ role }) => role === 'OWNER');
 
   useEffect(() => {
     if (current && !route.workspace) navigation.setDefaultWorkspace(current.id);
@@ -108,6 +112,29 @@ export function Directory({ account }: { account: string }) {
             onClick={(event) => follow(event, () => { if (current?.id !== workspace.id) navigate(target); })}>{workspace.name}</a>;
         })}
       </nav>
+      {canCreateWorkspace && <details ref={workspaceForm} className="workspace-creation">
+        <summary>Create workspace</summary>
+        <ActionForm label="Create workspace" resetOnSuccess action={async (data) => {
+          const name = field(data, 'name').trim();
+          const timeZone = field(data, 'timeZone').trim();
+          if (workspaceRequest.current?.name !== name || workspaceRequest.current.timeZone !== timeZone) {
+            workspaceRequest.current = { id: crypto.randomUUID(), name, timeZone };
+          }
+          const created = await send<Workspace>('/workspaces', workspaceRequest.current);
+          workspaceRequest.current = undefined;
+          const refreshed = await reloadWorkspaces().catch(() => undefined);
+          if (!refreshed?.some(({ id }) => id === created.id)) return 'Workspace created. Refresh to open it.';
+          if (navigate({ workspace: created.id, view: 'boards' })) {
+            if (workspaceForm.current) workspaceForm.current.open = false;
+            requestAnimationFrame(() => workspaceView.current?.querySelector('h1')?.focus());
+          } else {
+            return 'Workspace created. Open it from the Workspaces list.';
+          }
+        }}><label>Workspace name<input name="name" maxLength={120} required /></label>
+          <label>Time zone<input name="timeZone" maxLength={80} required
+            defaultValue={Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'} /></label>
+        </ActionForm>
+      </details>}
       <nav className="workspace-views" aria-label="Workspace views">
         {(Object.keys(workspaceViews) as (keyof typeof workspaceViews)[])
           .filter((view) => view === 'notifications' || (current && (view !== 'settings' || current.role !== 'VIEWER'))).map((view) => {
@@ -321,9 +348,14 @@ function WorkspaceMembers({ workspace, boards, onChange }: {
 }) {
   const [version, setVersion] = useState(0);
   const [inviteBoard, setInviteBoard] = useState('');
+  const [delivery, setDelivery] = useState('email');
+  const [inviteLink, setInviteLink] = useState<InvitationLink>();
+  const [copyNotice, setCopyNotice] = useState('');
+  const linkInput = useRef<HTMLInputElement>(null);
   const path = '/workspaces/' + workspace.id;
   const members = useData<Member[]>(path + '/members', version, 'access', true);
   const owner = workspace.role === 'OWNER';
+  const linkDelivery = owner && delivery === 'link';
   const roles = owner ? boardRoles : boardRoles.filter((role) => role !== 'ADMIN');
   const adminBoards = boards.filter((board) => board.canManageMembers);
   const includedBoard = adminBoards.find(({ id }) => id === inviteBoard);
@@ -338,17 +370,26 @@ function WorkspaceMembers({ workspace, boards, onChange }: {
       editable={member.role !== 'OWNER' && (owner || member.role !== 'ADMIN')} />)}
     <section className="settings-actions" aria-label={'Invite to ' + workspace.name}>
       <h3>Invite to {workspace.name}</h3>
-      <ActionForm className="inline-form" label="Send workspace invitation" resetOnSuccess action={async (data) => {
+      <ActionForm className="inline-form" label={linkDelivery ? 'Create invitation link' : 'Send workspace invitation'} resetOnSuccess action={async (data) => {
         const boardId = field(data, 'boardId');
-        await send(path + '/invitations', {
+        const grant = {
           email: field(data, 'email'), workspaceRole: field(data, 'role'),
           boardId: boardId || undefined, boardRole: boardId ? field(data, 'boardRole') : undefined,
-        });
+        };
+        setInviteLink(undefined);
+        setCopyNotice('');
+        if (linkDelivery) setInviteLink(await send<InvitationLink>(path + '/invitation-links', grant));
+        else await send(path + '/invitations', grant);
         setInviteBoard('');
-        return 'Invitation sent.';
+        return linkDelivery ? 'Invitation link created.' : 'Invitation sent.';
       }}>
         <label>Email<input name="email" type="email" maxLength={254} required /></label>
         <Roles roles={roles} label="Workspace role" />
+        {owner && <label>Delivery<select value={delivery} onChange={(event) => {
+          setDelivery(event.target.value);
+          setInviteLink(undefined);
+          setCopyNotice('');
+        }}><option value="email">Send email</option><option value="link">Create a private link</option></select></label>}
         {adminBoards.length > 0 && <>
           <label>Include a board<select name="boardId" value={includedBoard?.id ?? ''} onChange={(event) => setInviteBoard(event.target.value)}>
             <option value="">No board</option>
@@ -357,6 +398,21 @@ function WorkspaceMembers({ workspace, boards, onChange }: {
           {includedBoard && <Roles name="boardRole" roles={boardRoles} label="Board role" />}
         </>}
       </ActionForm>
+      {owner && inviteLink && <div className="invitation-link">
+        <p>Share this link privately with <strong>{inviteLink.email}</strong>. It can be used once and expires in 24 hours.</p>
+        <label>Invitation link<input ref={linkInput} readOnly value={inviteLink.url} onFocus={(event) => event.target.select()} /></label>
+        <button type="button" className="action-control action-secondary" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(inviteLink.url);
+            setCopyNotice('Invitation link copied.');
+          } catch {
+            linkInput.current?.focus();
+            linkInput.current?.select();
+            setCopyNotice('The link is selected. Copy it using your browser or device controls.');
+          }
+        }}>Copy invitation link</button>
+        {copyNotice && <p role="status">{copyNotice}</p>}
+      </div>}
     </section>
     {owner && !!successors?.length && <section className="settings-actions settings-consequential" aria-label="Workspace ownership">
       <h3>Workspace ownership</h3>

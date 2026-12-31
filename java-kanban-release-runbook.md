@@ -149,6 +149,15 @@ For a role-testing deployment with an existing workspace, temporarily add `demo`
 
 After verifying the test sessions, remove the demo profile and the temporary password variable from the service and redeploy. The accounts and their password hashes are stored in PostgreSQL. Re-enabling the seed on an existing demo workspace leaves its accounts intact.
 
+### Create a workspace and invite an admin
+
+1. Sign in as an active workspace owner. In the **Workspaces** sidebar, choose **Create workspace**, enter the workspace name and time zone, and submit. The workspace opens with you as its owner and starts with an empty board list.
+2. In the new workspace, open **Settings → Workspace members**. Enter the account email, choose **Admin**, and set **Delivery** to **Create a private link**. Leave **Include a board** on **No board** if the recipient only needs workspace administration.
+3. Select **Create invitation link**, then **Copy invitation link**. Share it privately with the intended person. The link expires after 24 hours and can be used once. A new user sets a password. An existing user signs in as the invited account to accept.
+4. Verify in a separate session that the new administrator can open the new workspace settings and that their workspace list and board access match the grants you issued. For someone who already belongs to the workspace, change their role from **Workspace members**.
+
+Set `KANBAN_PUBLIC_URL` to the frontend origin before issuing either kind of invitation. The private-link option works without email delivery or a sending domain.
+
 ### Import and verify
 
 1. Import the Scheduler GitHub repository in Vercel. Set **Root Directory** to `frontend` and use Node.js 22.x or 24.x. The build installs from `package-lock.json`, type-checks the frontend, and publishes `dist`.
