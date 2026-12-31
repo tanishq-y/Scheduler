@@ -129,6 +129,8 @@ On Railway, use Resend's HTTPS API to deliver invitations and password resets. P
 
 To open another workspace, sign in as a workspace owner and choose **Create workspace** in the sidebar. To add an administrator without email delivery, go to **Settings → Workspace members**, select **Admin** and **Create a private link**, and share the link with the intended recipient. [Workspace and admin setup](java-kanban-release-runbook.md#create-a-workspace-and-invite-an-admin)
 
+New users join through an invitation. An Admin invitation grants administration for the named workspace. Creating additional workspaces requires the Owner role in at least one active workspace.
+
 The base Compose stack runs the app, PostgreSQL, RustFS, and Mailpit. The staging overlay adds Nginx for HTTPS and keeps PostgreSQL, RustFS, and SMTP on the Compose network. The release rehearsal used `https://127.0.0.1:18643/` with a locally trusted CA. The runbook explains how to reproduce that setup with your own credentials and available loopback ports. [HTTPS staging setup](java-kanban-release-runbook.md#staging-environment)
 
 Use `docker compose ps` to inspect the local stack and `docker compose down` to stop it while retaining its data. For a disposable demo, `docker compose down --volumes` deletes the selected project’s database and evidence volumes. Start the stack again to reseed it.

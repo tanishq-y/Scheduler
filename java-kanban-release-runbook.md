@@ -158,6 +158,8 @@ After verifying the test sessions, remove the demo profile and the temporary pas
 
 Set `KANBAN_PUBLIC_URL` to the frontend origin before issuing either kind of invitation. The private-link option works without email delivery or a sending domain.
 
+An invitation is the sign-up path for a new user. The Owner role can be transferred to an existing active member from **Workspace members → Workspace ownership**. A user with only the Admin role can manage their assigned workspace and needs an Owner role to create another workspace or issue private invitation links.
+
 ### Import and verify
 
 1. Import the Scheduler GitHub repository in Vercel. Set **Root Directory** to `frontend` and use Node.js 22.x or 24.x. The build installs from `package-lock.json`, type-checks the frontend, and publishes `dist`.
